@@ -32,6 +32,7 @@ const cdpEndpoint = flagValue('--cdp') ?? process.env.MIP_WEB_CDP ?? '';
 const headed = argv.includes('--headed');
 const allowCommitActions = argv.includes('--allow-commits') || process.env.MIP_ALLOW_COMMITS === '1';
 const allowUnsafeUrls = argv.includes('--allow-unsafe-urls') || process.env.MIP_ALLOW_UNSAFE_URLS === '1';
+const noSandbox = argv.includes('--no-sandbox') || process.env.MIP_CHROME_NO_SANDBOX === '1';
 const executableOverride = flagValue('--executable-path') ?? process.env.MIP_CHROME_PATH ?? '';
 
 const ALLOWED_NAV_PROTOCOLS = new Set(['http:', 'https:']);
@@ -660,6 +661,7 @@ function launchLocalChrome() {
     '--password-store=basic',
     '--use-mock-keychain',
     '--window-size=1280,800',
+    ...(noSandbox ? ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage', '--disable-gpu'] : []),
     ...(headed ? [] : ['--headless=new', '--hide-scrollbars']),
     'about:blank',
   ];
