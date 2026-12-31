@@ -1,0 +1,188 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://modelinputprotocol.org/schema/v0.1.json",
+  "title": "Model Input Protocol (MIP) v0.1 Schema",
+  "type": "object",
+  "$defs": {
+    "ProtocolVersion": {
+      "type": "string",
+      "const": "0.1"
+    },
+    "Capabilities": {
+      "type": "object",
+      "required": ["axTree", "ocr", "pixels", "nonFocusStealing", "fences", "commitGates", "receipts", "stateHash"],
+      "properties": {
+        "axTree": { "type": "boolean" },
+        "ocr": { "type": "boolean" },
+        "pixels": { "type": "boolean" },
+        "nonFocusStealing": { "type": "boolean" },
+        "fences": { "type": "boolean" },
+        "commitGates": { "type": "boolean" },
+        "receipts": { "type": "boolean" },
+        "stateHash": { "type": "boolean" },
+        "merkleDiff": { "type": "boolean" }
+      },
+      "additionalProperties": false
+    },
+    "InitializeRequest": {
+      "type": "object",
+      "properties": {
+        "protocolVersion": { "type": "string" },
+        "clientInfo": {
+          "type": "object",
+          "required": ["name", "version"],
+          "properties": {
+            "name": { "type": "string", "minLength": 1 },
+            "version": { "type": "string", "minLength": 1 }
+          }
+        }
+      }
+    },
+    "InitializeResult": {
+      "type": "object",
+      "required": ["protocolVersion", "schemaUri", "host", "capabilities"],
+      "properties": {
+        "protocolVersion": { "$ref": "#/$defs/ProtocolVersion" },
+        "schemaUri": { "type": "string", "const": "https://modelinputprotocol.org/schema/v0.1.json" },
+        "host": {
+          "type": "object",
+          "required": ["name", "version", "platform"],
+          "properties": {
+            "name": { "type": "string" },
+            "version": { "type": "string" },
+            "platform": { "type": "string" }
+          }
+        },
+        "capabilities": { "$ref": "#/$defs/Capabilities" }
+      }
+    },
+    "Region": {
+      "type": "object",
+      "required": ["x", "y", "width", "height"],
+      "properties": {
+        "x": { "type": "number" },
+        "y": { "type": "number" },
+        "width": { "type": "number", "exclusiveMinimum": 0 },
+        "height": { "type": "number", "exclusiveMinimum": 0 }
+      }
+    },
+    "ObserveRequest": {
+      "type": "object",
+      "properties": {
+        "mode": { "type": "string", "enum": ["ax", "hybrid", "region"], "default": "ax" },
+        "displayId": { "type": "integer", "minimum": 0 },
+        "pid": { "type": "integer", "minimum": 1 },
+        "focusTarget": { "type": "string" },
+        "maxItems": { "type": "integer", "minimum": 1, "maximum": 500 },
+        "region": { "$ref": "#/$defs/Region" }
+      }
+    },
+    "ObserveResult": {
+      "type": "object",
+      "required": ["ok", "bundleId", "pid", "display", "snapshotId", "stateHash", "targetCount", "slice", "elapsedMs"],
+      "properties": {
+        "ok": { "type": "boolean" },
+        "bundleId": { "type": "string" },
+        "pid": { "type": "integer" },
+        "display": {
+          "type": "object",
+          "required": ["id", "width", "height"],
+          "properties": {
+            "id": { "type": "integer" },
+            "width": { "type": "number" },
+            "height": { "type": "number" }
+          }
+        },
+        "snapshotId": { "type": "integer" },
+        "stateHash": { "type": ["string", "null"] },
+        "targetCount": { "type": "integer", "minimum": 0 },
+        "slice": { "type": "string" },
+        "delta": { "type": "string" },
+        "elapsedMs": { "type": "number", "minimum": 0 }
+      }
+    },
+    "ActRequest": {
+      "type": "object",
+      "required": ["action"],
+      "properties": {
+        "action": {
+          "type": "string",
+          "enum": ["click", "double_click", "right_click", "type", "key", "scroll", "drag", "focus"]
+        },
+        "targetId": { "type": "integer", "minimum": 0 },
+        "targetLabel": { "type": "string" },
+        "coordinate": {
+          "type": "array",
+          "items": { "type": "number" },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "toCoordinate": {
+          "type": "array",
+          "items": { "type": "number" },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "text": { "type": "string" },
+        "deltaX": { "type": "number" },
+        "deltaY": { "type": "number" },
+        "preferSemantic": { "type": "boolean" },
+        "commitApproved": { "type": "boolean" },
+        "expectedStateHash": { "type": "string" },
+        "displayId": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "ActResult": {
+      "type": "object",
+      "required": ["ok", "bundleId", "delivery", "retried", "preStateHash", "postStateHash", "stateChanged", "diffSummary", "postSlice", "elapsedMs"],
+      "properties": {
+        "ok": { "type": "boolean" },
+        "blockedReason": { "type": "string" },
+        "requiresHumanApproval": { "type": "boolean" },
+        "bundleId": { "type": "string" },
+        "delivery": { "type": "string" },
+        "retried": { "type": "boolean" },
+        "preStateHash": { "type": ["string", "null"] },
+        "postStateHash": { "type": ["string", "null"] },
+        "stateChanged": { "type": "boolean" },
+        "diffSummary": { "type": "string" },
+        "postSlice": { "type": "string" },
+        "receiptId": { "type": "string" },
+        "elapsedMs": { "type": "number", "minimum": 0 }
+      }
+    },
+    "FencePolicy": {
+      "type": "object",
+      "required": ["deniedApps", "allowedApps", "denyTerminals", "denySecureFields", "requireCommitApproval"],
+      "properties": {
+        "deniedApps": { "type": "array", "items": { "type": "string" } },
+        "allowedApps": { "type": "array", "items": { "type": "string" } },
+        "denyTerminals": { "type": "boolean" },
+        "denySecureFields": { "type": "boolean" },
+        "requireCommitApproval": { "type": "boolean" }
+      }
+    },
+    "VerifyRequest": {
+      "type": "object",
+      "properties": {
+        "expectedStateHash": { "type": "string" },
+        "changedFromHash": { "type": "string" },
+        "containsText": { "type": "string" },
+        "absentText": { "type": "string" },
+        "bundleId": { "type": "string" },
+        "displayId": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "VerifyResult": {
+      "type": "object",
+      "required": ["passed", "bundleId", "stateHash", "failures", "elapsedMs"],
+      "properties": {
+        "passed": { "type": "boolean" },
+        "bundleId": { "type": "string" },
+        "stateHash": { "type": ["string", "null"] },
+        "failures": { "type": "array", "items": { "type": "string" } },
+        "elapsedMs": { "type": "number", "minimum": 0 }
+      }
+    }
+  }
+}

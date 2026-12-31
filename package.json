@@ -1,0 +1,53 @@
+{
+  "name": "modelinputprotocol",
+  "version": "0.1.0",
+  "description": "Model Input Protocol (MIP v0.1) — open JSON-RPC 2.0 protocol, SDK, conformance suite, CLI, and MCP bridge for safe pointer, keyboard, and UI state control.",
+  "type": "module",
+  "license": "Apache-2.0",
+  "homepage": "https://modelinputprotocol.org",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/SayBanzai/modelinputprotocol.git"
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "bin": {
+    "mip": "./bin/mip.mjs",
+    "modelinputprotocol": "./bin/mip.mjs"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    },
+    "./schema/v0.1.json": "./schema/v0.1.json",
+    "./registry.json": "./REGISTRY.json"
+  },
+  "scripts": {
+    "build": "node -e \"import('node:fs').then(fs=>fs.rmSync('dist',{recursive:true,force:true}))\" && tsc -p tsconfig.build.json",
+    "prepublishOnly": "npm run build"
+  },
+  "files": [
+    "dist",
+    "bin",
+    "schema",
+    "REGISTRY.json",
+    "SPEC.md",
+    "TRADEMARK.md",
+    "LICENSE",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "keywords": [
+    "mip",
+    "model-input-protocol",
+    "mcp",
+    "computer-use",
+    "accessibility",
+    "ai-agents",
+    "desktop-automation"
+  ]
+}

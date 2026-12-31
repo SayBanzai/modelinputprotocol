@@ -1,0 +1,35 @@
+{
+  "$schema": "https://modelinputprotocol.org/schema/v0.1.json",
+  "registryVersion": "0.1",
+  "protocolVersion": "0.1",
+  "schemaUri": "https://modelinputprotocol.org/schema/v0.1.json",
+  "steward": "Model Input Protocol Project (Founded by Banzai)",
+  "conformanceSuite": "npx @modelinputprotocol/sdk conformance -- <host-command>",
+  "hosts": [
+    {
+      "rank": 1,
+      "id": "banzai",
+      "name": "Banzai",
+      "role": "Founding Reference Host",
+      "version": "0.1.4",
+      "platforms": ["darwin"],
+      "badge": "MIP-0.1 Conformant",
+      "conformanceScore": "10/10",
+      "nativeCommand": ["banzai", "mip"],
+      "mcpBridgeCommand": ["banzai", "mip-bridge"],
+      "capabilities": {
+        "axTree": true,
+        "ocr": false,
+        "pixels": false,
+        "nonFocusStealing": true,
+        "fences": true,
+        "commitGates": true,
+        "receipts": true,
+        "stateHash": true,
+        "merkleDiff": true
+      },
+      "homepage": "https://modelinputprotocol.org/#registry",
+      "notes": "Native macOS Ghost Hands / AXUIElement / Weisfeiler-Lehman stateHash / Merkle diff / Ed25519 receipts."
+    }
+  ]
+}

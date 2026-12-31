@@ -1,0 +1,51 @@
+name: 'MIP v0.1 Conformance Check'
+description: 'Run the official 10-check Model Input Protocol (MIP v0.1) conformance suite against a stdio MIP host.'
+branding:
+  icon: 'shield'
+  color: 'green'
+
+inputs:
+  host-command:
+    description: 'Command line to launch the MIP v0.1 host under test (e.g. "node ./host.mjs")'
+    required: true
+  framed:
+    description: 'Use Content-Length framing instead of NDJSON ("true" or "false")'
+    required: false
+    default: 'true'
+  sdk-version:
+    description: 'Version of @modelinputprotocol/sdk to execute'
+    required: false
+    default: '0.1.0'
+
+outputs:
+  conformant:
+    description: 'Whether the host passed all 10 mandatory MIP v0.1 checks'
+    value: ${{ steps.run.outputs.conformant }}
+  badge:
+    description: 'Resulting conformance badge string'
+    value: ${{ steps.run.outputs.badge }}
+
+runs:
+  using: 'composite'
+  steps:
+    - name: Run MIP v0.1 Conformance Suite
+      id: run
+      shell: bash
+      run: |
+        FRAMED_FLAG=""
+        if [ "${{ inputs.framed }}" = "true" ]; then
+          FRAMED_FLAG="--framed"
+        fi
+        set +e
+        npx --yes modelinputprotocol@${{ inputs.sdk-version }} conformance --markdown $FRAMED_FLAG -- ${{ inputs.host-command }} > mip-conformance.md
+        CODE=$?
+        set -e
+        cat mip-conformance.md >> "$GITHUB_STEP_SUMMARY"
+        if [ "$CODE" -eq 0 ]; then
+          echo "conformant=true" >> "$GITHUB_OUTPUT"
+          echo "badge=MIP-0.1 Conformant" >> "$GITHUB_OUTPUT"
+        else
+          echo "conformant=false" >> "$GITHUB_OUTPUT"
+          echo "badge=Non-Conformant" >> "$GITHUB_OUTPUT"
+          exit "$CODE"
+        fi

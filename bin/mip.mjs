@@ -1,0 +1,179 @@
+#!/usr/bin/env node
+/**
+ * Model Input Protocol (MIP v0.1) Standalone CLI (`npx @modelinputprotocol/sdk` / `mip`).
+ *
+ * Zero external dependencies. Runs directly against the compiled `dist/index.js` output.
+ *
+ * Usage:
+ *   mip conformance [--markdown] [--framed] -- <host-command> [args...]
+ *   mip certify --key <priv.pem> --issuer <name> [--key-id <id>] [--days <n>] -- <host-command> [args...]
+ *   mip verify-cert <cert.json> --pubkey <pub.pem>
+ *   mip keygen [--out <dir>] [--prefix <id>]
+ *   mip bridge [--framed] -- <host-command> [args...]
+ *   mip schema
+ *   mip registry
+ */
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import {
+  connectMipProcess,
+  formatConformanceMarkdown,
+  generateConformanceKeyPair,
+  runMipConformance,
+  signConformanceReport,
+  startMipMcpBridge,
+  verifyConformanceCertificate,
+} from '../dist/index.js';
+
+const pkgRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const argv = process.argv.slice(2);
+const sub = argv[0] ?? '--help';
+
+function printHelp() {
+  process.stdout.write(
+    [
+      'Model Input Protocol (MIP v0.1) CLI — @modelinputprotocol/sdk',
+      'Schema: https://modelinputprotocol.org/schema/v0.1.json',
+      '',
+      'Usage:',
+      '  mip conformance [--markdown] [--framed] -- <cmd> [args...]               Certify a MIP v0.1 host over stdio',
+      '  mip certify --key <priv.pem> --issuer <name> [--key-id <id>] -- <cmd>    Run conformance and emit Ed25519 certificate',
+      '  mip verify-cert <cert.json> --pubkey <pub.pem>                           Verify an Ed25519 conformance certificate offline',
+      '  mip keygen [--out <dir>] [--prefix <name>]                               Generate an Ed25519 certification authority keypair',
+      '  mip bridge [--framed] -- <cmd> [args...]                                 Bridge any MIP v0.1 host as an MCP server',
+      '  mip schema                                                               Print JSON Schema v0.1',
+      '  mip registry                                                             Print Conformant Hosts Registry JSON',
+      '',
+    ].join('\n'),
+  );
+}
+
+function flagValue(list, name) {
+  const idx = list.indexOf(name);
+  return idx >= 0 && list[idx + 1] ? list[idx + 1] : undefined;
+}
+
+function parseSpawnArgs(rest) {
+  const sep = rest.indexOf('--');
+  const flags = sep >= 0 ? rest.slice(0, sep) : [];
+  const target = sep >= 0 ? rest.slice(sep + 1) : rest.filter((a) => !a.startsWith('--'));
+  const [command, ...cmdArgs] = target;
+  if (!command) {
+    process.stderr.write('Missing host command. Pass `-- <command> [args...]`.\n');
+    process.exit(2);
+  }
+  return {
+    command,
+    cmdArgs,
+    flags,
+    framed: flags.includes('--framed'),
+    markdown: flags.includes('--markdown'),
+  };
+}
+
+if (sub === '--help' || sub === '-h' || sub === 'help') {
+  printHelp();
+  process.exit(0);
+}
+
+if (sub === 'schema') {
+  process.stdout.write(readFileSync(join(pkgRoot, 'schema', 'v0.1.json'), 'utf8'));
+  process.exit(0);
+}
+
+if (sub === 'registry') {
+  process.stdout.write(readFileSync(join(pkgRoot, 'REGISTRY.json'), 'utf8'));
+  process.exit(0);
+}
+
+if (sub === 'keygen') {
+  const rest = argv.slice(1);
+  const outDir = flagValue(rest, '--out');
+  const prefix = flagValue(rest, '--prefix') ?? 'mip-auth';
+  const kp = generateConformanceKeyPair(prefix);
+  if (outDir) {
+    const dir = resolve(outDir);
+    mkdirSync(dir, { recursive: true });
+    const pubPath = join(dir, `${kp.keyId}.pub.pem`);
+    const privPath = join(dir, `${kp.keyId}.priv.pem`);
+    writeFileSync(pubPath, kp.publicKeyPem, 'utf8');
+    writeFileSync(privPath, kp.privateKeyPem, { encoding: 'utf8', mode: 0o600 });
+    process.stdout.write(`${JSON.stringify({ keyId: kp.keyId, publicKeyPath: pubPath, privateKeyPath: privPath }, null, 2)}\n`);
+  } else {
+    process.stdout.write(`${JSON.stringify(kp, null, 2)}\n`);
+  }
+  process.exit(0);
+}
+
+if (sub === 'verify-cert') {
+  const rest = argv.slice(1);
+  const certPath = rest[0];
+  const pubPath = flagValue(rest, '--pubkey');
+  if (!certPath || !pubPath) {
+    process.stderr.write('Usage: mip verify-cert <cert.json> --pubkey <pub.pem>\n');
+    process.exit(2);
+  }
+  const cert = JSON.parse(readFileSync(resolve(certPath), 'utf8'));
+  const pubPem = readFileSync(resolve(pubPath), 'utf8');
+  const result = verifyConformanceCertificate(cert, pubPem);
+  process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+  process.exit(result.valid ? 0 : 1);
+}
+
+if (sub === 'certify') {
+  const { command, cmdArgs, flags, framed } = parseSpawnArgs(argv.slice(1));
+  const keyPath = flagValue(flags, '--key');
+  const issuer = flagValue(flags, '--issuer') ?? 'Model Input Protocol Authority';
+  const keyId = flagValue(flags, '--key-id') ?? 'mip-auth-primary';
+  const daysRaw = flagValue(flags, '--days');
+  const validDays = daysRaw ? Number(daysRaw) : 365;
+  if (!keyPath) {
+    process.stderr.write('Missing --key <priv.pem> for mip certify.\n');
+    process.exit(2);
+  }
+  const privateKeyPem = readFileSync(resolve(keyPath), 'utf8');
+  const client = connectMipProcess(command, cmdArgs, { framed, timeoutMs: 15_000 });
+  try {
+    const report = await runMipConformance(client);
+    if (!report.conformant) {
+      process.stderr.write(`Host failed conformance (${report.passed}/${report.checks.length}); refusing to sign.\n`);
+      process.exit(1);
+    }
+    const cert = signConformanceReport(report, { issuer, keyId, privateKeyPem, validDays });
+    process.stdout.write(`${JSON.stringify(cert, null, 2)}\n`);
+    process.exit(0);
+  } finally {
+    await client.close();
+  }
+}
+
+if (sub === 'conformance') {
+  const { command, cmdArgs, framed, markdown } = parseSpawnArgs(argv.slice(1));
+  const client = connectMipProcess(command, cmdArgs, { framed, timeoutMs: 15_000 });
+  try {
+    const report = await runMipConformance(client);
+    if (markdown) {
+      process.stdout.write(formatConformanceMarkdown(report));
+    } else {
+      process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
+    }
+    process.exit(report.conformant ? 0 : 1);
+  } finally {
+    await client.close();
+  }
+}
+
+if (sub === 'bridge') {
+  const { command, cmdArgs, framed } = parseSpawnArgs(argv.slice(1));
+  const client = connectMipProcess(command, cmdArgs, { framed });
+  try {
+    const code = await startMipMcpBridge({ mipClient: client });
+    process.exit(code);
+  } finally {
+    await client.close();
+  }
+}
+
+process.stderr.write(`Unknown command "${sub}". Run "mip --help" for usage.\n`);
+process.exit(2);

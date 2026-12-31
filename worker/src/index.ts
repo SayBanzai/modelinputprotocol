@@ -1,0 +1,656 @@
+/**
+ * Cloudflare Worker for https://modelinputprotocol.org (+ 301 redirect from modelinputprotocol.com)
+ *
+ * Serves:
+ *   - `301` canonical redirect from `modelinputprotocol.com` / `www.*` -> `https://modelinputprotocol.org`
+ *   - Static specification site, `/schema/v0.1.json`, and `/registry.json` via Workers Assets
+ *   - `GET  /badge/:hostId.svg` — Dynamic SVG conformance badges for README embedding
+ *   - `GET  /api/catalog`       — Commercial Banzai MIP seat & vendor certification pricing catalog
+ *   - `POST /api/verify-cert`   — Offline Web Crypto Ed25519 verification of `mip.conformance-cert/v1`
+ *   - `POST /api/checkout`      — Stripe Checkout session creation (fail-closed when secrets unset)
+ *   - `GET  /api/fulfill`       — Post-checkout Stripe verification -> instant Ed25519 `mip.seat-license/v1`
+ *   - `POST /api/stripe-webhook`— Constant-time HMAC-SHA256 Stripe webhook handler issuing Ed25519 licenses
+ */
+import registryData from '../../REGISTRY.json' with { type: 'json' };
+import schemaData from '../../schema/v0.1.json' with { type: 'json' };
+
+export interface MipRegistryHost {
+  readonly rank: number;
+  readonly id: string;
+  readonly name: string;
+  readonly role: string;
+  readonly version: string;
+  readonly badge: string;
+  readonly conformanceScore: string;
+}
+
+export interface MipRegistryDoc {
+  readonly schemaUri: string;
+  readonly hosts: readonly MipRegistryHost[];
+}
+
+export interface MipWorkerEnv {
+  readonly ASSETS?: { fetch(request: Request): Promise<Response> };
+  readonly SITE_ORIGIN?: string;
+  readonly COMMERCE_ORIGIN?: string;
+  readonly STRIPE_SECRET_KEY?: string;
+  readonly STRIPE_WEBHOOK_SECRET?: string;
+  readonly STRIPE_PRICE_PRO?: string;
+  readonly STRIPE_PRICE_TEAM?: string;
+  readonly STRIPE_PRICE_CERT?: string;
+  readonly STRIPE_LINK_PRO?: string;
+  readonly STRIPE_LINK_TEAM?: string;
+  readonly STRIPE_LINK_CERT?: string;
+  readonly MIP_AUTHORITY_KEY_ID?: string;
+  readonly MIP_AUTHORITY_PUBKEY_PEM?: string;
+  readonly MIP_AUTHORITY_PRIVKEY_PEM?: string;
+}
+
+export type MipCheckoutSku = 'banzai_pro' | 'banzai_team' | 'mip_cert_annual';
+
+export const MIP_COMMERCIAL_CATALOG = Object.freeze([
+  {
+    sku: 'banzai_pro' as const,
+    name: 'Banzai MIP Pro Seat',
+    billing: 'monthly',
+    priceUsd: 29,
+    seats: 1,
+    validDays: 35,
+    tier: 'pro' as const,
+    mode: 'subscription' as const,
+    summary: 'Unlimited macOS Ghost Hands mip/act actions, Ed25519 seat license, and Merkle AX diffs.',
+  },
+  {
+    sku: 'banzai_team' as const,
+    name: 'Banzai MIP Team Pack (5 Seats + Policy Lock)',
+    billing: 'monthly',
+    priceUsd: 149,
+    seats: 5,
+    validDays: 35,
+    tier: 'team' as const,
+    mode: 'subscription' as const,
+    summary: '5 Pro seats, signed org-locked FencePolicy enforcement, and Ed25519 receipt export.',
+  },
+  {
+    sku: 'mip_cert_annual' as const,
+    name: 'MIP-0.1 Certified Vendor Listing',
+    billing: 'yearly',
+    priceUsd: 499,
+    seats: 1,
+    validDays: 365,
+    tier: 'enterprise' as const,
+    mode: 'subscription' as const,
+    summary: 'Signed Ed25519 conformance certificate, MIP-0.1 Conformant mark license, and registry badge.',
+  },
+]);
+
+const MAX_POST_BYTES = 64 * 1024;
+const WEBHOOK_TOLERANCE_SEC = 300;
+
+const WWW_REDIRECT_MAP: Record<string, string> = {
+  'www.modelinputprotocol.org': 'https://modelinputprotocol.org',
+  'www.modelinputprotocol.com': 'https://modelinputprotocol.com',
+  'modelinputprotocol.net': 'https://modelinputprotocol.org',
+  'www.modelinputprotocol.net': 'https://modelinputprotocol.org',
+};
+
+const BASE_HEADERS: Record<string, string> = {
+  'X-Content-Type-Options': 'nosniff',
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+  'Access-Control-Allow-Headers': 'Content-Type, Stripe-Signature',
+};
+
+function jsonResponse(body: unknown, status = 200, extra: Record<string, string> = {}): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: {
+      'Content-Type': 'application/json; charset=utf-8',
+      ...BASE_HEADERS,
+      ...extra,
+    },
+  });
+}
+
+function escapeXml(input: string): string {
+  return input
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+export function renderConformanceBadgeSvg(label: string, statusText: string, colorHex: string): string {
+  const safeLabel = escapeXml(label);
+  const safeStatus = escapeXml(statusText);
+  const leftW = Math.max(66, safeLabel.length * 7 + 16);
+  const rightW = Math.max(96, safeStatus.length * 7 + 18);
+  const totalW = leftW + rightW;
+  return [
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${totalW}" height="20" role="img" aria-label="${safeLabel}: ${safeStatus}">`,
+    `<title>${safeLabel}: ${safeStatus}</title>`,
+    `<clipPath id="r"><rect width="${totalW}" height="20" rx="3" fill="#fff"/></clipPath>`,
+    `<g clip-path="url(#r)">`,
+    `<rect width="${leftW}" height="20" fill="#181d27"/>`,
+    `<rect x="${leftW}" width="${rightW}" height="20" fill="${colorHex}"/>`,
+    `</g>`,
+    `<g fill="#fff" text-anchor="middle" font-family="Verdana,Geneva,DejaVu Sans,sans-serif" font-size="11">`,
+    `<text x="${Math.round(leftW / 2)}" y="14">${safeLabel}</text>`,
+    `<text x="${leftW + Math.round(rightW / 2)}" y="14">${safeStatus}</text>`,
+    `</g>`,
+    `</svg>`,
+  ].join('');
+}
+
+function canonicalJson(value: unknown): string {
+  if (value === null || typeof value !== 'object') return JSON.stringify(value);
+  if (Array.isArray(value)) return `[${value.map((v) => canonicalJson(v)).join(',')}]`;
+  const obj = value as Record<string, unknown>;
+  const keys = Object.keys(obj).sort();
+  return `{${keys
+    .filter((k) => obj[k] !== undefined)
+    .map((k) => `${JSON.stringify(k)}:${canonicalJson(obj[k])}`)
+    .join(',')}}`;
+}
+
+function hexToBytes(hex: string): Uint8Array<ArrayBuffer> {
+  if (hex.length % 2 !== 0 || !/^[0-9a-fA-F]+$/.test(hex)) {
+    throw new Error('Invalid hex string.');
+  }
+  const out = new Uint8Array(new ArrayBuffer(hex.length / 2));
+  for (let i = 0; i < out.length; i++) {
+    out[i] = Number.parseInt(hex.slice(i * 2, i * 2 + 2), 16);
+  }
+  return out;
+}
+
+function bytesToHex(bytes: Uint8Array): string {
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+function constantTimeEqual(a: Uint8Array, b: Uint8Array): boolean {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a[i]! ^ b[i]!;
+  return diff === 0;
+}
+
+const PEM_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+
+function pemToDer(pem: string, label: 'PUBLIC KEY' | 'PRIVATE KEY'): Uint8Array<ArrayBuffer> {
+  const begin = `-----BEGIN ${label}-----`;
+  const end = `-----END ${label}-----`;
+  const body = pem.replace(begin, '').replace(end, '').replace(/\s+/g, '');
+  const bytes: number[] = [];
+  let acc = 0;
+  let bits = 0;
+  for (let i = 0; i < body.length; i++) {
+    const ch = body[i]!;
+    if (ch === '=') break;
+    const val = PEM_ALPHABET.indexOf(ch);
+    if (val < 0) throw new Error('Invalid PEM character.');
+    acc = (acc << 6) | val;
+    bits += 6;
+    if (bits >= 8) {
+      bits -= 8;
+      bytes.push((acc >> bits) & 0xff);
+    }
+  }
+  const out = new Uint8Array(new ArrayBuffer(bytes.length));
+  out.set(bytes);
+  return out;
+}
+
+async function readBoundedText(request: Request): Promise<string> {
+  const contentLen = Number(request.headers.get('content-length') ?? '0');
+  if (contentLen > MAX_POST_BYTES) throw new Error('Payload too large.');
+  const buf = await request.arrayBuffer();
+  if (buf.byteLength > MAX_POST_BYTES) throw new Error('Payload too large.');
+  return new TextDecoder('utf-8').decode(buf);
+}
+
+async function readBoundedJson(request: Request): Promise<Record<string, unknown>> {
+  const text = await readBoundedText(request);
+  const parsed: unknown = JSON.parse(text);
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error('Expected JSON object.');
+  }
+  return parsed as Record<string, unknown>;
+}
+
+/** Verifies Stripe's `Stripe-Signature: t=...,v1=...` header with Web Crypto HMAC-SHA256. */
+export async function verifyStripeWebhookSignature(
+  rawBody: string,
+  header: string | null,
+  webhookSecret: string,
+  nowSec: number = Math.floor(Date.now() / 1000),
+): Promise<{ readonly valid: boolean; readonly reason?: string }> {
+  if (!header) return { valid: false, reason: 'Missing Stripe-Signature header.' };
+  const parts = header.split(',').map((s) => s.trim());
+  let timestamp = 0;
+  const v1Sigs: string[] = [];
+  for (const part of parts) {
+    const [k, v] = part.split('=');
+    if (k === 't' && v) timestamp = Number.parseInt(v, 10);
+    else if (k === 'v1' && v) v1Sigs.push(v);
+  }
+  if (!timestamp || v1Sigs.length === 0) {
+    return { valid: false, reason: 'Malformed Stripe-Signature header.' };
+  }
+  if (Math.abs(nowSec - timestamp) > WEBHOOK_TOLERANCE_SEC) {
+    return { valid: false, reason: 'Stripe webhook timestamp outside tolerance window.' };
+  }
+
+  const keyData = new TextEncoder().encode(webhookSecret);
+  const hmacKey = await crypto.subtle.importKey('raw', keyData, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  const signedPayload = new TextEncoder().encode(`${timestamp}.${rawBody}`);
+  const expectedBuf = await crypto.subtle.sign('HMAC', hmacKey, signedPayload);
+  const expectedBytes = new Uint8Array(expectedBuf);
+
+  for (const candidate of v1Sigs) {
+    try {
+      const candBytes = hexToBytes(candidate);
+      if (constantTimeEqual(expectedBytes, candBytes)) {
+        return { valid: true };
+      }
+    } catch {
+      // ignore malformed hex signature
+    }
+  }
+  return { valid: false, reason: 'Stripe webhook HMAC signature mismatch.' };
+}
+
+/** Signs an offline-verifiable `mip.seat-license/v1` using Web Crypto Ed25519. */
+async function signSeatLicenseWithWebCrypto(
+  input: {
+    readonly licenseId: string;
+    readonly sku: MipCheckoutSku;
+    readonly subject: string;
+    readonly quantity: number;
+    readonly keyId: string;
+    readonly privateKeyPem: string;
+    readonly nowMs?: number;
+  },
+) {
+  const item = MIP_COMMERCIAL_CATALOG.find((c) => c.sku === input.sku);
+  if (!item) throw new Error(`Unknown SKU "${input.sku}".`);
+  const nowMs = input.nowMs ?? Date.now();
+  const issuedAt = new Date(nowMs).toISOString();
+  const expiresAt = new Date(nowMs + item.validDays * 86_400_000).toISOString();
+  const payload = {
+    schema: 'mip.seat-license/v1' as const,
+    licenseId: input.licenseId,
+    issuer: 'Model Input Protocol Authority (Banzai)',
+    keyId: input.keyId,
+    tier: item.tier,
+    subject: input.subject,
+    seats: item.seats * Math.max(1, input.quantity),
+    issuedAt,
+    expiresAt,
+  };
+  const bytes = new TextEncoder().encode(canonicalJson(payload));
+  const digestBuf = await crypto.subtle.digest('SHA-256', bytes);
+  const payloadSha256 = bytesToHex(new Uint8Array(digestBuf));
+  const pkcs8 = pemToDer(input.privateKeyPem, 'PRIVATE KEY');
+  const key = await crypto.subtle.importKey('pkcs8', pkcs8, { name: 'Ed25519' }, false, ['sign']);
+  const sigBuf = await crypto.subtle.sign({ name: 'Ed25519' }, key, bytes);
+  return {
+    payload,
+    payloadSha256,
+    algorithm: 'ed25519' as const,
+    signatureHex: bytesToHex(new Uint8Array(sigBuf)),
+  };
+}
+
+async function verifyCertWithWebCrypto(
+  cert: {
+    readonly payload?: Record<string, unknown>;
+    readonly payloadSha256?: string;
+    readonly algorithm?: string;
+    readonly signatureHex?: string;
+  },
+  publicKeyPem: string,
+  nowMs: number = Date.now(),
+): Promise<{
+  readonly valid: boolean;
+  readonly digestMatch: boolean;
+  readonly signatureValid: boolean;
+  readonly expired: boolean;
+  readonly reason?: string;
+}> {
+  if (!cert || cert.algorithm !== 'ed25519' || cert.payload?.schema !== 'mip.conformance-cert/v1') {
+    return { valid: false, digestMatch: false, signatureValid: false, expired: false, reason: 'Invalid certificate structure.' };
+  }
+  const bytes = new TextEncoder().encode(canonicalJson(cert.payload));
+  const digestBuf = await crypto.subtle.digest('SHA-256', bytes);
+  const expectedDigest = bytesToHex(new Uint8Array(digestBuf));
+  const digestMatch = expectedDigest === cert.payloadSha256;
+
+  let signatureValid = false;
+  try {
+    const spki = pemToDer(publicKeyPem, 'PUBLIC KEY');
+    const key = await crypto.subtle.importKey('spki', spki, { name: 'Ed25519' }, false, ['verify']);
+    const sig = hexToBytes(String(cert.signatureHex ?? ''));
+    signatureValid = await crypto.subtle.verify({ name: 'Ed25519' }, key, sig, bytes);
+  } catch {
+    signatureValid = false;
+  }
+
+  const expiresMs = Date.parse(String(cert.payload.expiresAt ?? ''));
+  const expired = Number.isNaN(expiresMs) || nowMs > expiresMs;
+  const valid = digestMatch && signatureValid && !expired;
+  const reason = !digestMatch
+    ? 'Payload SHA-256 mismatch.'
+    : !signatureValid
+      ? 'Ed25519 signature invalid.'
+      : expired
+        ? 'Certificate expired.'
+        : undefined;
+  return { valid, digestMatch, signatureValid, expired, ...(reason ? { reason } : {}) };
+}
+
+export function createMipWorkerHandler(
+  registry: MipRegistryDoc = registryData as unknown as MipRegistryDoc,
+  fetchImpl: typeof fetch = fetch,
+  fallbackSiteHtml?: string,
+) {
+  return {
+    async fetch(request: Request, env: MipWorkerEnv): Promise<Response> {
+      const url = new URL(request.url);
+      const specOrigin = (env.SITE_ORIGIN || 'https://modelinputprotocol.org').replace(/\/+$/, '');
+      const commerceOrigin = (env.COMMERCE_ORIGIN || 'https://modelinputprotocol.com').replace(/\/+$/, '');
+
+      const redirectTarget = WWW_REDIRECT_MAP[url.hostname.toLowerCase()];
+      if (redirectTarget) {
+        return Response.redirect(`${redirectTarget}${url.pathname}${url.search}`, 301);
+      }
+
+      if (request.method === 'OPTIONS') {
+        return new Response(null, { status: 204, headers: BASE_HEADERS });
+      }
+
+      const path = url.pathname;
+
+      if (request.method === 'GET' && path === '/api/catalog') {
+        const hasLinks = Boolean(env.STRIPE_LINK_PRO || env.STRIPE_LINK_TEAM || env.STRIPE_LINK_CERT);
+        return jsonResponse({
+          protocolVersion: '0.1',
+          schemaUri: registry.schemaUri,
+          specOrigin,
+          commerceOrigin,
+          checkoutReady: Boolean(env.STRIPE_SECRET_KEY || hasLinks),
+          webhookReady: Boolean(env.STRIPE_WEBHOOK_SECRET && env.MIP_AUTHORITY_PRIVKEY_PEM),
+          fulfillmentReady: Boolean(env.STRIPE_SECRET_KEY && env.MIP_AUTHORITY_PRIVKEY_PEM),
+          catalog: MIP_COMMERCIAL_CATALOG,
+        });
+      }
+
+      const badgeMatch = /^\/badge\/([a-z0-9_-]+)\.svg$/i.exec(path);
+      if (request.method === 'GET' && badgeMatch) {
+        const id = badgeMatch[1]!.toLowerCase();
+        const host = registry.hosts.find((h) => h.id.toLowerCase() === id);
+        const svg = host
+          ? renderConformanceBadgeSvg('MIP-0.1', `${host.name} ${host.conformanceScore}`, '#10b981')
+          : renderConformanceBadgeSvg('MIP-0.1', 'Unlisted', '#64748b');
+        return new Response(svg, {
+          status: 200,
+          headers: {
+            'Content-Type': 'image/svg+xml; charset=utf-8',
+            'Cache-Control': 'public, max-age=300',
+            ...BASE_HEADERS,
+          },
+        });
+      }
+
+      if (request.method === 'POST' && path === '/api/verify-cert') {
+        try {
+          const body = await readBoundedJson(request);
+          const cert = (body.certificate ?? body) as {
+            payload?: Record<string, unknown>;
+            payloadSha256?: string;
+            algorithm?: string;
+            signatureHex?: string;
+          };
+          const pubkey =
+            typeof body.publicKeyPem === 'string' && body.publicKeyPem.trim()
+              ? body.publicKeyPem.trim()
+              : env.MIP_AUTHORITY_PUBKEY_PEM?.trim() ?? '';
+          if (!pubkey) {
+            return jsonResponse({ valid: false, reason: 'No publicKeyPem provided or configured.' }, 400);
+          }
+          const verified = await verifyCertWithWebCrypto(cert, pubkey);
+          return jsonResponse(verified, verified.valid ? 200 : 422);
+        } catch (err) {
+          return jsonResponse({ valid: false, reason: err instanceof Error ? err.message : 'Bad request.' }, 400);
+        }
+      }
+
+      if (request.method === 'POST' && path === '/api/checkout') {
+        let body: Record<string, unknown>;
+        try {
+          body = await readBoundedJson(request);
+        } catch (err) {
+          return jsonResponse({ ok: false, error: err instanceof Error ? err.message : 'Invalid JSON.' }, 400);
+        }
+
+        const sku = String(body.sku ?? '') as MipCheckoutSku;
+        const item = MIP_COMMERCIAL_CATALOG.find((c) => c.sku === sku);
+        if (!item) {
+          return jsonResponse(
+            { ok: false, error: `Unknown SKU "${sku}". Valid: ${MIP_COMMERCIAL_CATALOG.map((c) => c.sku).join(', ')}.` },
+            400,
+          );
+        }
+
+        const priceMap: Record<MipCheckoutSku, string | undefined> = {
+          banzai_pro: env.STRIPE_PRICE_PRO,
+          banzai_team: env.STRIPE_PRICE_TEAM,
+          mip_cert_annual: env.STRIPE_PRICE_CERT,
+        };
+        const linkMap: Record<MipCheckoutSku, string | undefined> = {
+          banzai_pro: env.STRIPE_LINK_PRO,
+          banzai_team: env.STRIPE_LINK_TEAM,
+          mip_cert_annual: env.STRIPE_LINK_CERT,
+        };
+        const stripeKey = env.STRIPE_SECRET_KEY?.trim();
+        const priceId = priceMap[sku]?.trim();
+        const paymentLink = linkMap[sku]?.trim();
+        if ((!stripeKey || !priceId) && paymentLink) {
+          const email = typeof body.email === 'string' && body.email.includes('@') ? body.email.trim() : '';
+          const linkUrl = email
+            ? `${paymentLink}${paymentLink.includes('?') ? '&' : '?'}prefilled_email=${encodeURIComponent(email)}`
+            : paymentLink;
+          return jsonResponse({ ok: true, sku, mode: 'payment_link', checkoutUrl: linkUrl }, 200);
+        }
+        if (!stripeKey || !priceId) {
+          return jsonResponse(
+            {
+              ok: false,
+              error: `Stripe checkout is not configured for "${sku}" (set STRIPE_LINK_* or STRIPE_SECRET_KEY + STRIPE_PRICE_* Wrangler secrets).`,
+              sku,
+            },
+            503,
+          );
+        }
+
+        const qty = Number.isInteger(body.quantity) && Number(body.quantity) > 0 && Number(body.quantity) <= 100
+          ? Number(body.quantity)
+          : 1;
+        const form = new URLSearchParams();
+        form.set('mode', item.mode);
+        form.set('line_items[0][price]', priceId);
+        form.set('line_items[0][quantity]', String(qty));
+        form.set('success_url', `${commerceOrigin}/?checkout=success&sku=${encodeURIComponent(sku)}&session_id={CHECKOUT_SESSION_ID}`);
+        form.set('cancel_url', `${commerceOrigin}/?checkout=cancelled#pricing`);
+        form.set('metadata[mip_sku]', sku);
+        form.set('metadata[mip_qty]', String(qty));
+        if (typeof body.email === 'string' && body.email.includes('@')) {
+          form.set('customer_email', body.email.trim());
+        }
+
+        const stripeRes = await fetchImpl('https://api.stripe.com/v1/checkout/sessions', {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${stripeKey}`,
+            'Content-Type': 'application/x-www-form-urlencoded',
+          },
+          body: form.toString(),
+        });
+        const stripeJson = (await stripeRes.json()) as { id?: string; url?: string; error?: { message?: string } };
+        if (!stripeRes.ok || !stripeJson.url) {
+          return jsonResponse(
+            { ok: false, error: stripeJson.error?.message ?? `Stripe API error (${stripeRes.status}).` },
+            502,
+          );
+        }
+        return jsonResponse({ ok: true, sku, sessionId: stripeJson.id, checkoutUrl: stripeJson.url }, 200);
+      }
+
+      if (request.method === 'GET' && path === '/api/fulfill') {
+        const sessionId = url.searchParams.get('session_id')?.trim() ?? '';
+        if (!/^cs_[a-zA-Z0-9_]+$/.test(sessionId)) {
+          return jsonResponse({ ok: false, error: 'Missing or invalid session_id.' }, 400);
+        }
+        const stripeKey = env.STRIPE_SECRET_KEY?.trim();
+        const privKeyPem = env.MIP_AUTHORITY_PRIVKEY_PEM?.trim();
+        if (!stripeKey || !privKeyPem) {
+          return jsonResponse(
+            { ok: false, error: 'Automatic license fulfillment is not configured (set STRIPE_SECRET_KEY and MIP_AUTHORITY_PRIVKEY_PEM).' },
+            503,
+          );
+        }
+        const stripeRes = await fetchImpl(`https://api.stripe.com/v1/checkout/sessions/${encodeURIComponent(sessionId)}`, {
+          method: 'GET',
+          headers: { Authorization: `Bearer ${stripeKey}` },
+        });
+        const session = (await stripeRes.json()) as {
+          id?: string;
+          status?: string;
+          payment_status?: string;
+          customer_details?: { email?: string };
+          customer_email?: string;
+          metadata?: { mip_sku?: string; mip_qty?: string };
+          error?: { message?: string };
+        };
+        if (!stripeRes.ok) {
+          return jsonResponse({ ok: false, error: session.error?.message ?? `Stripe lookup failed (${stripeRes.status}).` }, 502);
+        }
+        if (session.payment_status !== 'paid' || session.status !== 'complete') {
+          return jsonResponse(
+            { ok: false, error: `Checkout session not paid (status=${String(session.status)}, payment_status=${String(session.payment_status)}).` },
+            402,
+          );
+        }
+        const sku = (session.metadata?.mip_sku ?? 'banzai_pro') as MipCheckoutSku;
+        const qty = Math.max(1, Number.parseInt(session.metadata?.mip_qty ?? '1', 10) || 1);
+        const subject = session.customer_details?.email || session.customer_email || `stripe:${sessionId}`;
+        const license = await signSeatLicenseWithWebCrypto({
+          licenseId: `lic_${sessionId}`,
+          sku,
+          subject,
+          quantity: qty,
+          keyId: env.MIP_AUTHORITY_KEY_ID?.trim() || 'mip-auth-primary',
+          privateKeyPem: privKeyPem,
+        });
+        return jsonResponse(
+          {
+            ok: true,
+            sku,
+            license,
+            activateCommand: 'banzai mip-activate ~/Downloads/mip-license.json',
+          },
+          200,
+          { 'Cache-Control': 'no-store' },
+        );
+      }
+
+      if (request.method === 'POST' && path === '/api/stripe-webhook') {
+        const webhookSecret = env.STRIPE_WEBHOOK_SECRET?.trim();
+        const privKeyPem = env.MIP_AUTHORITY_PRIVKEY_PEM?.trim();
+        if (!webhookSecret || !privKeyPem) {
+          return jsonResponse({ ok: false, error: 'Webhook secret or authority signing key not configured.' }, 503);
+        }
+        let rawBody: string;
+        try {
+          rawBody = await readBoundedText(request);
+        } catch (err) {
+          return jsonResponse({ ok: false, error: err instanceof Error ? err.message : 'Body too large.' }, 413);
+        }
+        const sigCheck = await verifyStripeWebhookSignature(
+          rawBody,
+          request.headers.get('stripe-signature'),
+          webhookSecret,
+        );
+        if (!sigCheck.valid) {
+          return jsonResponse({ ok: false, error: sigCheck.reason }, 400);
+        }
+        const event = JSON.parse(rawBody) as {
+          type?: string;
+          data?: {
+            object?: {
+              id?: string;
+              payment_status?: string;
+              customer_details?: { email?: string };
+              customer_email?: string;
+              metadata?: { mip_sku?: string; mip_qty?: string };
+            };
+          };
+        };
+        if (event.type !== 'checkout.session.completed') {
+          return jsonResponse({ ok: true, ignored: true, type: event.type ?? 'unknown' }, 200);
+        }
+        const obj = event.data?.object;
+        if (!obj?.id || obj.payment_status !== 'paid') {
+          return jsonResponse({ ok: true, ignored: true, reason: 'Session not paid.' }, 200);
+        }
+        const sku = (obj.metadata?.mip_sku ?? 'banzai_pro') as MipCheckoutSku;
+        const qty = Math.max(1, Number.parseInt(obj.metadata?.mip_qty ?? '1', 10) || 1);
+        const subject = obj.customer_details?.email || obj.customer_email || `stripe:${obj.id}`;
+        const license = await signSeatLicenseWithWebCrypto({
+          licenseId: `lic_${obj.id}`,
+          sku,
+          subject,
+          quantity: qty,
+          keyId: env.MIP_AUTHORITY_KEY_ID?.trim() || 'mip-auth-primary',
+          privateKeyPem: privKeyPem,
+        });
+        console.log(
+          JSON.stringify({
+            event: 'mip_license_issued',
+            sku,
+            licenseId: license.payload.licenseId,
+            tier: license.payload.tier,
+            seats: license.payload.seats,
+          }),
+        );
+        return jsonResponse({ ok: true, fulfilled: true, license }, 200);
+      }
+
+      if (request.method === 'GET' && path === '/schema/v0.1.json') {
+        return jsonResponse(schemaData, 200, { 'Cache-Control': 'public, max-age=3600' });
+      }
+
+      if (request.method === 'GET' && path === '/registry.json') {
+        return jsonResponse(registry, 200, { 'Cache-Control': 'public, max-age=300' });
+      }
+
+      if (env.ASSETS) {
+        return env.ASSETS.fetch(request);
+      }
+      if (request.method === 'GET' && (path === '/' || path === '/index.html') && fallbackSiteHtml) {
+        return new Response(fallbackSiteHtml, {
+          status: 200,
+          headers: {
+            'Content-Type': 'text/html; charset=utf-8',
+            'Cache-Control': 'public, max-age=300',
+            'X-Content-Type-Options': 'nosniff',
+          },
+        });
+      }
+      return jsonResponse({ error: 'Not found.' }, 404);
+    },
+  };
+}
+
+export default createMipWorkerHandler();

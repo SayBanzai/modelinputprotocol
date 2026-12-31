@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "modelinputprotocol"
+version = "0.1.0"
+description = "Model Input Protocol (MIP v0.1) — zero-dependency Python SDK, fail-closed server, client, and 10-check conformance suite."
+readme = "README.md"
+license = { text = "Apache-2.0" }
+requires-python = ">=3.10"
+keywords = ["mip", "model-input-protocol", "mcp", "computer-use", "ai-agents", "accessibility"]
+dependencies = []
+
+[project.urls]
+Homepage = "https://modelinputprotocol.org"
+Specification = "https://modelinputprotocol.org/schema/v0.1.json"
+
+[project.scripts]
+mip-py = "modelinputprotocol.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]

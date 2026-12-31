@@ -1,0 +1,396 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Model Input Protocol (MIP v0.1) — Open Standard for Safe Pointer, Keyboard &amp; UI Control</title>
+  <meta name="description" content="MCP connects models to tools and data. MIP connects models to cursor, keyboard, and UI surfaces over fail-closed JSON-RPC 2.0." />
+  <style>
+    :root {
+      --bg: #090b0f;
+      --surface: #10141c;
+      --surface-2: #151b26;
+      --line: rgba(255, 255, 255, 0.1);
+      --line-strong: rgba(255, 255, 255, 0.2);
+      --text: #f3f5f8;
+      --muted: #98a2b3;
+      --accent: #34d399;
+      --accent-soft: rgba(52, 211, 153, 0.12);
+      --warn: #fbbf24;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      --sans: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; padding: 0; background: var(--bg); color: var(--text); font-family: var(--sans); line-height: 1.55; -webkit-font-smoothing: antialiased; }
+    a { color: var(--accent); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    .wrap { max-width: 1120px; margin: 0 auto; padding: 0 24px; }
+    header { position: sticky; top: 0; z-index: 20; background: rgba(9, 11, 15, 0.85); backdrop-filter: blur(12px); border-bottom: 1px solid var(--line); }
+    .nav { display: flex; align-items: center; justify-content: space-between; height: 60px; gap: 16px; }
+    .brand { display: flex; align-items: center; gap: 10px; font-weight: 600; letter-spacing: -0.02em; color: var(--text); }
+    .pill { font-family: var(--mono); font-size: 11px; padding: 3px 8px; border: 1px solid var(--line-strong); border-radius: 999px; color: var(--accent); background: var(--accent-soft); }
+    .nav-links { display: flex; gap: 18px; font-size: 13px; color: var(--muted); }
+    .nav-links a { color: var(--muted); }
+    .nav-links a:hover { color: var(--text); text-decoration: none; }
+    section { padding: 68px 0; border-bottom: 1px solid var(--line); }
+    .kicker { font-family: var(--mono); font-size: 12px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--accent); margin-bottom: 14px; }
+    h1 { font-size: clamp(34px, 5vw, 56px); line-height: 1.06; letter-spacing: -0.03em; margin: 0 0 20px; max-width: 18ch; }
+    h2 { font-size: 26px; letter-spacing: -0.02em; margin: 0 0 12px; }
+    h3 { font-size: 16px; margin: 0 0 8px; }
+    .lead { font-size: 18px; color: var(--muted); max-width: 64ch; margin: 0 0 28px; }
+    .hero-grid { display: grid; grid-template-columns: 1.15fr 0.85fr; gap: 28px; align-items: start; }
+    .two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+    .three-col { display: grid; grid-template-columns: repeat(3, 1fr); gap: 20px; }
+    .grid-4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; }
+    @media (max-width: 860px) { .hero-grid, .two-col, .three-col, .grid-4 { grid-template-columns: 1fr !important; } }
+    .card { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 20px; }
+    .card-tight { padding: 16px; }
+    .card-featured { border-color: rgba(52, 211, 153, 0.45); background: linear-gradient(180deg, rgba(52, 211, 153, 0.06), var(--surface) 45%); }
+    .actions { display: flex; flex-wrap: wrap; gap: 12px; }
+    .btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; padding: 10px 16px; border-radius: 7px; font-size: 13px; font-weight: 600; border: 1px solid var(--line-strong); color: var(--text); background: var(--surface-2); cursor: pointer; }
+    .btn-primary { background: var(--accent); color: #051610; border-color: var(--accent); }
+    .btn:hover { opacity: 0.92; text-decoration: none; }
+    .price { font-size: 32px; font-weight: 700; letter-spacing: -0.03em; margin: 10px 0 4px; }
+    .price span { font-size: 13px; font-weight: 400; color: var(--muted); }
+    pre { margin: 0; padding: 14px 16px; background: #06080c; border: 1px solid var(--line); border-radius: 8px; overflow-x: auto; font-family: var(--mono); font-size: 12px; line-height: 1.55; color: #dbe4f0; }
+    code { font-family: var(--mono); font-size: 0.92em; color: #dbe4f0; }
+    .muted { color: var(--muted); font-size: 14px; }
+    .mono { font-family: var(--mono); }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th, td { text-align: left; padding: 12px 14px; border-bottom: 1px solid var(--line); vertical-align: top; }
+    th { font-family: var(--mono); font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); background: rgba(255,255,255,0.02); }
+    .badge { display: inline-block; font-family: var(--mono); font-size: 11px; padding: 3px 8px; border-radius: 4px; background: var(--accent-soft); color: var(--accent); border: 1px solid rgba(52, 211, 153, 0.35); }
+    .err-code { font-family: var(--mono); color: var(--warn); font-weight: 600; }
+    .tabs { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
+    .tab { font-family: var(--mono); font-size: 12px; padding: 6px 12px; border-radius: 6px; border: 1px solid var(--line); background: var(--surface-2); color: var(--muted); cursor: pointer; }
+    .tab.active { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
+    .copy-row { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; gap: 12px; }
+    .status-note { margin-top: 12px; font-family: var(--mono); font-size: 12px; color: var(--warn); min-height: 18px; }
+    footer { padding: 36px 0; color: var(--muted); font-size: 13px; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="wrap nav">
+      <div class="brand">
+        <span>Model Input Protocol</span>
+        <span class="pill">MIP v0.1</span>
+      </div>
+      <nav class="nav-links">
+        <a href="#comparison">MCP + MIP</a>
+        <a href="#invariants">Invariants</a>
+        <a href="#methods">Spec</a>
+        <a href="#registry">Registry</a>
+        <a href="#pricing">Banzai &amp; Certify</a>
+        <a href="#install">SDKs</a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <section>
+      <div class="wrap hero-grid">
+        <div>
+          <div class="kicker">Open Standard &middot; Apache-2.0 &middot; TypeScript &amp; Python SDKs</div>
+          <h1>MCP gives models tools. MIP gives models hands.</h1>
+          <p class="lead">
+            The Model Input Protocol (MIP) is the two-way, fail-closed JSON-RPC 2.0 protocol connecting AI agents to cursor, keyboard, shortcuts, accessibility trees, and deterministic UI state hashes.
+          </p>
+          <div class="actions">
+            <a class="btn btn-primary" href="#pricing">Get Reference Host #1 (Banzai)</a>
+            <a class="btn" href="./schema/v0.1.json">JSON Schema v0.1</a>
+            <a class="btn" href="./registry.json">Registry JSON</a>
+          </div>
+        </div>
+        <div class="card">
+          <div class="copy-row">
+            <span class="mono muted">wire / mip/observe -> mip/act</span>
+            <span class="badge">schema/v0.1.json</span>
+          </div>
+<pre>{
+  "jsonrpc": "2.0",
+  "id": 1,
+  "method": "mip/observe",
+  "params": { "mode": "ax", "maxItems": 40 }
+}
+// -> { bundleId: "com.apple.Notes", stateHash: "wl:9f2a", slice: "[1] button \"Save\" ..." }
+
+{
+  "jsonrpc": "2.0",
+  "id": 2,
+  "method": "mip/act",
+  "params": {
+    "action": "click",
+    "targetId": 1,
+    "targetLabel": "Save",
+    "expectedStateHash": "wl:9f2a"
+  }
+}</pre>
+        </div>
+      </div>
+    </section>
+
+    <section id="comparison">
+      <div class="wrap">
+        <div class="kicker">Architecture</div>
+        <h2>Companion to MCP, not a replacement</h2>
+        <div class="two-col" style="margin-top: 20px;">
+          <div class="card">
+            <h3>Model Context Protocol (MCP)</h3>
+            <p class="muted">Connects models to headless APIs, databases, repositories, and structured tool schemas.</p>
+            <pre>tools/list -> tools/call -> resources/read</pre>
+          </div>
+          <div class="card card-featured">
+            <h3>Model Input Protocol (MIP v0.1)</h3>
+            <p class="muted">Connects models to UI surfaces with accessibility-first state hashes, monotonic app fences, commit gates, and Ed25519 receipts—plus a built-in MCP bridge for Claude Code, Codex, Cursor, and Antigravity.</p>
+            <pre>mip/observe -> mip/fence -> mip/act -> mip/verify -> mip/receipt</pre>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="invariants">
+      <div class="wrap">
+        <div class="kicker">Host-Enforced Security</div>
+        <h2>Four Fail-Closed Invariants</h2>
+        <div class="grid-4" style="margin-top: 20px;">
+          <div class="card card-tight">
+            <div class="mono" style="color:var(--accent);font-size:12px;">01 / AX-FIRST</div>
+            <h3>Structured Slices</h3>
+            <p class="muted">Accessibility trees, semantic element IDs, and state hashes precede pixel capture.</p>
+          </div>
+          <div class="card card-tight">
+            <div class="mono" style="color:var(--accent);font-size:12px;">02 / FENCES (-32001, -32003)</div>
+            <h3>Monotonic Isolation</h3>
+            <p class="muted">Password managers, terminals, unallowed apps, and secure fields fail closed; clients cannot weaken locks.</p>
+          </div>
+          <div class="card card-tight">
+            <div class="mono" style="color:var(--accent);font-size:12px;">03 / COMMIT GATE (-32002)</div>
+            <h3>Irreversible Actions</h3>
+            <p class="muted">Send, Pay, Delete, Deploy, and Publish require <code>commitApproved: true</code> and host opt-in.</p>
+          </div>
+          <div class="card card-tight">
+            <div class="mono" style="color:var(--accent);font-size:12px;">04 / STALE GUARD (-32004)</div>
+            <h3>State-Hash CAS</h3>
+            <p class="muted">Every mutation verifies <code>expectedStateHash</code>, emits post-action diffs, and signs receipts.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="methods">
+      <div class="wrap">
+        <div class="kicker">Specification v0.1</div>
+        <h2>Methods &amp; Standard Error Codes</h2>
+        <div class="two-col" style="margin-top: 20px;">
+          <div class="card" style="padding:0; overflow:hidden;">
+            <table>
+              <thead><tr><th>Method</th><th>Contract</th></tr></thead>
+              <tbody>
+                <tr><td class="mono">mip/initialize</td><td>Negotiate version <code>0.1</code>, <code>schemaUri</code>, host info, capabilities.</td></tr>
+                <tr><td class="mono">mip/ping</td><td>Liveness check returning <code>{ ok, timestamp, protocolVersion }</code>.</td></tr>
+                <tr><td class="mono">mip/observe</td><td>Capture semantic UI slice, active <code>bundleId</code>, and <code>stateHash</code>.</td></tr>
+                <tr><td class="mono">mip/act</td><td>Execute gated input action with fence, stale-hash, and commit checks.</td></tr>
+                <tr><td class="mono">mip/fence/get</td><td>Read active <code>FencePolicy</code>.</td></tr>
+                <tr><td class="mono">mip/fence/set</td><td>Narrow <code>FencePolicy</code> (weakening mandatory rails fails closed with <code>-32001</code>).</td></tr>
+                <tr><td class="mono">mip/verify</td><td>Assert <code>stateHash</code>, text presence, or <code>bundleId</code>.</td></tr>
+                <tr><td class="mono">mip/receipt</td><td>Fetch audit and ROI receipts anchored to the MIP schema URI.</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <div class="card" style="padding:0; overflow:hidden;">
+            <table>
+              <thead><tr><th>Code</th><th>Error</th><th>Trigger</th></tr></thead>
+              <tbody>
+                <tr><td class="err-code">-32001</td><td class="mono">MIP_FENCE_BLOCKED</td><td>Denied app, terminal emulator, fence weakening, or outside <code>allowedApps</code>.</td></tr>
+                <tr><td class="err-code">-32002</td><td class="mono">MIP_COMMIT_APPROVAL_REQUIRED</td><td>Commit boundary without <code>commitApproved: true</code> + host opt-in.</td></tr>
+                <tr><td class="err-code">-32003</td><td class="mono">MIP_SECURE_FIELD_BLOCKED</td><td>Password, OTP, keychain, or secret input target.</td></tr>
+                <tr><td class="err-code">-32004</td><td class="mono">MIP_STALE_SNAPSHOT</td><td><code>expectedStateHash</code> mismatch against live frame.</td></tr>
+                <tr><td class="err-code">-32005</td><td class="mono">MIP_QUOTA_EXCEEDED</td><td>Trial or seat quota reached (returns <code>upgradeUrl</code>).</td></tr>
+                <tr><td class="err-code">-32006</td><td class="mono">MIP_UNSUPPORTED_CAPABILITY</td><td>Requested action or observation mode not supported.</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="registry">
+      <div class="wrap">
+        <div class="kicker">Conformance Certification</div>
+        <h2>MIP-0.1 Conformant Host Registry</h2>
+        <p class="muted" style="margin-bottom: 18px;">
+          Hosts earn the <code>MIP-0.1 Conformant</code> mark by passing all 10 checks of <code>npx @modelinputprotocol/sdk conformance -- &lt;host-cmd&gt;</code>. Embed live status via <code>https://modelinputprotocol.org/badge/&lt;host-id&gt;.svg</code>.
+        </p>
+        <div class="card" style="padding:0; overflow:hidden;">
+          <table>
+            <thead>
+              <tr><th>#</th><th>Host</th><th>Role</th><th>Platform</th><th>Score</th><th>Badge Endpoint</th><th>Command</th></tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td class="mono">1</td>
+                <td><strong>Banzai</strong> <span class="muted">0.1.4</span></td>
+                <td><span class="badge">Founding Reference Host</span></td>
+                <td class="mono">darwin</td>
+                <td class="mono" style="color:var(--accent);">10/10</td>
+                <td class="mono"><a href="/badge/banzai.svg">/badge/banzai.svg</a></td>
+                <td class="mono">banzai mip</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <section id="pricing">
+      <div class="wrap">
+        <div class="kicker">Reference Host &amp; Official Certification</div>
+        <h2>Open Apache-2.0 Standard. Commercial Reference Host &amp; Registry.</h2>
+        <p class="muted" style="margin-bottom: 20px;">
+          The MIP specification, TypeScript SDK, Python SDK, and conformance runner are Apache-2.0. Unlock unlimited macOS Ghost Hands on Banzai or certify your MIP host for the official registry.
+        </p>
+        <div class="three-col">
+          <div class="card card-featured">
+            <div class="mono" style="color:var(--accent);font-size:12px;">REFERENCE HOST #1</div>
+            <h3>Banzai MIP Pro Seat</h3>
+            <div class="price">$29<span> / month</span></div>
+            <p class="muted">Unlimited macOS Ghost Hands <code>mip/act</code> calls (past the 25-action trial), Merkle AX diffs, and Ed25519 seat license.</p>
+            <button class="btn btn-primary" style="width:100%;" data-sku="banzai_pro">Checkout Pro Seat</button>
+          </div>
+          <div class="card">
+            <div class="mono" style="color:var(--accent);font-size:12px;">TEAMS &amp; GOVERNANCE</div>
+            <h3>Banzai Team Pack</h3>
+            <div class="price">$149<span> / month</span></div>
+            <p class="muted">5 Pro seats, signed org-locked <code>FencePolicy</code> bundles that agents cannot weaken, and Ed25519 receipt export.</p>
+            <button class="btn" style="width:100%;" data-sku="banzai_team">Checkout Team Pack</button>
+          </div>
+          <div class="card">
+            <div class="mono" style="color:var(--accent);font-size:12px;">VENDOR CERTIFICATION</div>
+            <h3>MIP-0.1 Certified Listing</h3>
+            <div class="price">$499<span> / year</span></div>
+            <p class="muted">Ed25519-signed <code>mip.conformance-cert/v1</code> certificate, <code>MIP-0.1 Conformant</code> trademark license, and live SVG registry badge.</p>
+            <button class="btn" style="width:100%;" data-sku="mip_cert_annual">Certify Host</button>
+          </div>
+        </div>
+        <div id="checkout-status" class="status-note"></div>
+        <div id="fulfillment-box" class="card card-featured" style="display:none; margin-top:16px;">
+          <div class="copy-row">
+            <strong>MIP Seat License Issued (Ed25519)</strong>
+            <button id="download-license-btn" class="btn btn-primary" type="button">Download mip-license.json</button>
+          </div>
+          <p class="muted" style="margin:6px 0 12px;">Activate locally with: <code id="activate-cmd">banzai mip-activate ~/Downloads/mip-license.json</code></p>
+          <pre id="license-json-box"></pre>
+        </div>
+      </div>
+    </section>
+
+    <section id="install">
+      <div class="wrap">
+        <div class="kicker">SDKs &amp; CI Integration</div>
+        <h2>Build or Connect a MIP Host in Minutes</h2>
+        <div class="card" style="margin-top: 20px;">
+          <div class="tabs" id="client-tabs">
+            <button class="tab active" data-client="cli">Banzai Installer</button>
+            <button class="tab" data-client="python">Python SDK</button>
+            <button class="tab" data-client="ts">TypeScript SDK</button>
+            <button class="tab" data-client="gha">GitHub Action CI</button>
+            <button class="tab" data-client="claude">Claude / Cursor / Codex</button>
+          </div>
+          <pre id="snippet-box"></pre>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="wrap" style="display:flex; justify-content:space-between; flex-wrap:wrap; gap:12px;">
+      <span>Model Input Protocol (MIP v0.1) &middot; Apache-2.0 &middot; Founding Steward: Banzai</span>
+      <span class="mono">https://modelinputprotocol.org/schema/v0.1.json</span>
+    </div>
+  </footer>
+
+  <script>
+    const SNIPPETS = {
+      cli: `# Preview config edits across Claude Code, Claude Desktop, Cursor, Codex, and Antigravity\npnpm mip:install\n\n# Apply non-destructively (creates .bak backups)\npnpm mip:install --apply`,
+      python: `pip install modelinputprotocol\n\nfrom modelinputprotocol import connect_mip_process\nwith connect_mip_process(["banzai", "mip"]) as mip:\n    mip.initialize({"name": "my-agent", "version": "0.1.0"})\n    obs = mip.observe(max_items=40)\n    mip.act("click", target_id=1, target_label="Save", expected_state_hash=obs["stateHash"])`,
+      ts: `npm install modelinputprotocol\n\nimport { connectMipProcess, runMipConformance } from "modelinputprotocol";\nconst client = connectMipProcess("banzai", ["mip"], { framed: true });\nconst report = await runMipConformance(client);\nconsole.log(report.badge); // "MIP-0.1 Conformant"`,
+      gha: `# .github/workflows/mip.yml\n- uses: SayBanzai/modelinputprotocol/.github/actions/conformance@v0.1\n  with:\n    host-command: "node ./my-mip-host.mjs"`,
+      claude: `// ~/.claude.json, ~/.cursor/mcp.json, or ~/.gemini/antigravity/mcp_config.json\n{\n  "mcpServers": {\n    "banzai-mip": {\n      "command": "node",\n      "args": ["/path/to/banzai/scripts/banzai-mcp.mjs", "mip-bridge"]\n    }\n  }\n}`
+    };
+    const box = document.getElementById('snippet-box');
+    const tabs = document.querySelectorAll('#client-tabs .tab');
+    function select(key) {
+      box.textContent = SNIPPETS[key];
+      tabs.forEach((t) => t.classList.toggle('active', t.dataset.client === key));
+    }
+    tabs.forEach((t) => t.addEventListener('click', () => select(t.dataset.client)));
+    select('cli');
+
+    const statusEl = document.getElementById('checkout-status');
+    const fulfillBox = document.getElementById('fulfillment-box');
+    const licensePre = document.getElementById('license-json-box');
+    const activateCmd = document.getElementById('activate-cmd');
+    const downloadBtn = document.getElementById('download-license-btn');
+    let issuedLicenseJson = '';
+
+    if (window.location.hostname === 'modelinputprotocol.com') {
+      document.title = 'Model Input Protocol Commercial — Banzai Reference Host #1 & MIP-0.1 Certification';
+    }
+
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('checkout') === 'success' && params.get('session_id')) {
+      const sid = params.get('session_id');
+      statusEl.textContent = 'Verifying Stripe payment and issuing Ed25519 MIP seat license...';
+      fetch(`/api/fulfill?session_id=${encodeURIComponent(sid)}`)
+        .then((r) => r.json().then((d) => ({ ok: r.ok, d })))
+        .then(({ ok, d }) => {
+          if (!ok || !d.license) {
+            statusEl.textContent = d.error || 'Fulfillment failed.';
+            return;
+          }
+          issuedLicenseJson = JSON.stringify(d.license, null, 2);
+          licensePre.textContent = issuedLicenseJson;
+          if (d.activateCommand) activateCmd.textContent = d.activateCommand;
+          fulfillBox.style.display = 'block';
+          statusEl.textContent = `Active license issued: ${d.license.payload.licenseId} (${d.license.payload.tier}, ${d.license.payload.seats} seats).`;
+          fulfillBox.scrollIntoView({ behavior: 'smooth' });
+        })
+        .catch(() => {
+          statusEl.textContent = 'Could not reach /api/fulfill endpoint.';
+        });
+    }
+
+    downloadBtn?.addEventListener('click', () => {
+      if (!issuedLicenseJson) return;
+      const blob = new Blob([issuedLicenseJson + '\n'], { type: 'application/json' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = 'mip-license.json';
+      a.click();
+    });
+
+    document.querySelectorAll('[data-sku]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const sku = btn.dataset.sku;
+        statusEl.textContent = `Creating Stripe Checkout session for ${sku}...`;
+        try {
+          const res = await fetch('/api/checkout', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ sku }),
+          });
+          const data = await res.json();
+          if (res.ok && data.checkoutUrl) {
+            window.location.href = data.checkoutUrl;
+          } else {
+            statusEl.textContent = data.error || `Checkout unavailable (${res.status}).`;
+          }
+        } catch (err) {
+          statusEl.textContent = 'Checkout API requires Cloudflare Worker deployment (`wrangler deploy`).';
+        }
+      });
+    });
+  </script>
+</body>
+</html>
