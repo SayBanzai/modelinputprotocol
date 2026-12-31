@@ -1,5 +1,7 @@
 # Model Input Protocol (MIP) v0.1 — `modelinputprotocol`
 
+[![Model Input Protocol (MIP) MCP server](https://glama.ai/mcp/servers/SayBanzai/modelinputprotocol/badges/score.svg)](https://glama.ai/mcp/servers/SayBanzai/modelinputprotocol)
+
 **MCP connects models to APIs and tools. MIP connects models to cursor, keyboard, and UI surfaces — without hijacking the human's screen.**
 
 - **Spec:** [`SPEC.md`](./SPEC.md)
@@ -102,3 +104,13 @@ pnpm mip:install
 # Apply config edits (writes .bak backups for existing files)
 pnpm mip:install --apply
 ```
+
+## Glama MCP Registry
+
+Model Input Protocol (MIP) is listed on the [Glama MCP Server Directory](https://glama.ai/mcp/servers/SayBanzai/modelinputprotocol):
+
+[![Model Input Protocol (MIP) MCP server](https://glama.ai/mcp/servers/SayBanzai/modelinputprotocol/badges/score.svg)](https://glama.ai/mcp/servers/SayBanzai/modelinputprotocol)
+
+On the [Glama listing](https://glama.ai/mcp/servers/SayBanzai/modelinputprotocol), you can:
+- Browse the 8 MIP MCP bridge tools (`mip_observe`, `mip_act`, `mip_fence`, `mip_verify`, `mip_receipt`, `mip_isolate`, `mip_release`, `mip_human_status`) and inspect the server's quality score
+- Test the server interactively before installing using [Glama MCP Inspector](https://glama.ai/mcp/inspector)
