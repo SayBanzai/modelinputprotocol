@@ -186,7 +186,8 @@ async function preparePage(page, isExternalAttach = false) {
 }
 
 async function snapshotDom(page, maxItems = 60) {
-  const data = await page.evaluate((limit) => {
+  const limit = Math.max(8, Math.min(120, Number.isFinite(Number(maxItems)) ? Number(maxItems) : 60));
+  const data = await page.evaluate(() => {
     const SECURE_AUTOCOMPLETE = new Set([
       'current-password',
       'new-password',
@@ -195,6 +196,15 @@ async function snapshotDom(page, maxItems = 60) {
     ]);
 
     const cleanText = (str) => String(str || '').replace(/\s+/g, ' ').trim();
+
+    const isVisibleElement = (el) => {
+      if (!el || el.nodeType !== 1) return false;
+      const rect = el.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return false;
+      const style = typeof getComputedStyle === 'function' ? getComputedStyle(el) : null;
+      if (style && (style.display === 'none' || style.visibility === 'hidden')) return false;
+      return true;
+    };
 
     const isSecureElement = (el) => {
       if (!el || el.nodeType !== 1) return false;
@@ -254,6 +264,18 @@ async function snapshotDom(page, maxItems = 60) {
       return parts.join(' ').trim();
     };
 
+    const safeNonSecretText = (el) => {
+      if (!el || el.nodeType !== 1) return '';
+      if (isSecureElement(el)) return '';
+      if (el.querySelector && el.querySelector('input[type="password"],[autocomplete*="password"],[autocomplete*="one-time-code"],[autocomplete*="cc-csc"],[role="securetextfield"]')) {
+        const clone = el.cloneNode(true);
+        for (const bad of clone.querySelectorAll('input,textarea,select')) bad.remove();
+        return cleanText(clone.textContent);
+      }
+      return cleanText(el.innerText || el.textContent || '');
+    };
+
+    // Collect ALL visible interactive controls independent of maxItems so targetId & stateHash stay stable.
     const controls = [];
     const selector = [
       'button',
@@ -273,9 +295,8 @@ async function snapshotDom(page, maxItems = 60) {
     const nodes = Array.from(document.querySelectorAll(selector));
     let nextId = 1;
     for (const el of nodes) {
-      if (controls.length >= limit) break;
+      if (!isVisibleElement(el)) continue;
       const rect = el.getBoundingClientRect();
-      if (rect.width <= 0 || rect.height <= 0) continue;
       const tag = el.tagName.toLowerCase();
       const inputType = tag === 'input' ? (el.getAttribute('type') || 'text').toLowerCase().trim() : '';
       const secure = isSecureElement(el);
@@ -311,30 +332,112 @@ async function snapshotDom(page, maxItems = 60) {
       const href = tag === 'a' ? (el.getAttribute('href') || '') : '';
       controls.push({ id, role, label, x, y, value, secure, href });
     }
+
+    // Collect concise visible non-secret page readouts (title, headings, status/alerts, lead text).
+    const readouts = [];
+    const seenReadout = new Set();
+    const pushReadout = (kind, rawText, maxLen = 220) => {
+      const text = cleanText(rawText).slice(0, maxLen);
+      if (!text) return;
+      const dedupeKey = `${kind}:${text.toLowerCase()}`;
+      if (seenReadout.has(dedupeKey)) return;
+      seenReadout.add(dedupeKey);
+      readouts.push({ kind, text });
+    };
+
+    const pageTitle = cleanText(document.title || '');
+    if (pageTitle) pushReadout('title', pageTitle, 140);
+
+    const readoutSelector = 'h1,h2,h3,[role="heading"],[role="status"],[role="alert"],output[data-mip-text]';
+    for (const el of Array.from(document.querySelectorAll(readoutSelector))) {
+      if (readouts.length >= 24) break;
+      if (!isVisibleElement(el)) continue;
+      const tag = el.tagName.toLowerCase();
+      const ariaRole = (el.getAttribute('role') || '').toLowerCase();
+      const kind =
+        ariaRole === 'alert'
+          ? 'alert'
+          : ariaRole === 'status' || tag === 'output'
+            ? 'status'
+            : 'heading';
+      pushReadout(kind, safeNonSecretText(el), 180);
+    }
+
+    const leadRoot = document.querySelector('main,article,[role="main"]') || document.body;
+    if (leadRoot) {
+      let leadParts = [];
+      let leadChars = 0;
+      const leadCandidates = Array.from(leadRoot.querySelectorAll('p.lede,p.lead,p,blockquote,li'));
+      for (const el of leadCandidates) {
+        if (leadChars >= 420 || leadParts.length >= 4) break;
+        if (!isVisibleElement(el)) continue;
+        if (el.closest('nav,header,footer')) continue;
+        const txt = safeNonSecretText(el);
+        if (txt.length < 18) continue;
+        const clipped = txt.slice(0, Math.max(80, 420 - leadChars));
+        leadParts.push(clipped);
+        leadChars += clipped.length + 1;
+      }
+      if (leadParts.length > 0) {
+        pushReadout('text', leadParts.join(' '), 450);
+      }
+    }
+
+    // Build non-secret bodyText for canonical stateHash (strip secure field values; innerText doesn't expose input.value).
     const bodyText = cleanText(document.body?.innerText || '').slice(0, 4000);
     return {
       url: location.href,
       width: window.innerWidth,
       height: window.innerHeight,
       controls,
+      readouts,
       bodyText,
     };
-  }, Math.max(8, Math.min(120, maxItems)));
+  });
 
-  const lines = data.controls.map((c) =>
+  const formatControlLine = (c) =>
     c.value
       ? `[${c.id}] ${c.role} "${c.label}" value="${c.value}" (${c.x},${c.y})`
-      : `[${c.id}] ${c.role} "${c.label}" (${c.x},${c.y})`,
-  );
-  const slice = lines.join('\n');
-  const hashInput = `${data.url}\n${slice}\n${data.bodyText}`;
+      : `[${c.id}] ${c.role} "${c.label}" (${c.x},${c.y})`;
+
+  // Canonical stateHash uses the FULL visible DOM/control snapshot (independent of maxItems).
+  const fullControlLines = data.controls.map(formatControlLine);
+  const fullReadoutLines = data.readouts.map((r) => `[doc] ${r.kind} "${r.text.replace(/"/g, "'")}"`);
+  const hashInput = `${data.url}\n${fullControlLines.join('\n')}\n${fullReadoutLines.join('\n')}\n${data.bodyText}`;
   const stateHash = `dom:${createHash('sha256').update(hashInput).digest('hex').slice(0, 16)}`;
+
+  // Returned slice prioritizes interactive controls first (capped to maxItems), then appends compact page readouts (< 4.5 KB total).
+  const MAX_SLICE_BYTES = 4400;
+  const visibleControls = data.controls.slice(0, limit);
+  const readoutLines = data.readouts.map((r) => `[doc] ${r.kind} "${r.text.replace(/"/g, "'")}"`);
+  const reservedReadoutBytes = readoutLines.slice(0, 6).reduce((acc, l) => acc + Buffer.byteLength(l, 'utf8') + 1, 0);
+  const controlByteBudget = Math.max(1200, MAX_SLICE_BYTES - Math.min(1200, reservedReadoutBytes));
+
+  const sliceLines = [];
+  let sliceBytes = 0;
+  let emittedControls = 0;
+  for (const c of visibleControls) {
+    const line = formatControlLine(c);
+    const nextBytes = sliceBytes + (sliceLines.length > 0 ? 1 : 0) + Buffer.byteLength(line, 'utf8');
+    if (sliceLines.length > 0 && nextBytes > controlByteBudget) break;
+    sliceLines.push(line);
+    sliceBytes = nextBytes;
+    emittedControls += 1;
+  }
+  for (const line of readoutLines) {
+    const nextBytes = sliceBytes + (sliceLines.length > 0 ? 1 : 0) + Buffer.byteLength(line, 'utf8');
+    if (nextBytes > MAX_SLICE_BYTES) break;
+    sliceLines.push(line);
+    sliceBytes = nextBytes;
+  }
+
   return {
     bundleId: deriveBundleId(data.url),
     width: data.width,
     height: data.height,
     controls: data.controls,
-    slice,
+    targetCount: emittedControls,
+    slice: sliceLines.join('\n'),
     stateHash,
   };
 }
@@ -629,7 +732,7 @@ const driver = {
       display: { id: activeDisplayId, width: snap.width, height: snap.height },
       snapshotId: snapshotSeq++,
       stateHash: snap.stateHash,
-      targetCount: snap.controls.length,
+      targetCount: snap.targetCount,
       slice: snap.slice,
       elapsedMs: Math.max(0.1, Math.round((performance.now() - started) * 10) / 10),
     };
@@ -675,15 +778,28 @@ const driver = {
     }
 
     const locator = target ? page.locator(`[data-mip-id="${target.id}"]`).first() : null;
+    const expectsNavigation =
+      (params.action === 'click' || params.action === 'double_click') &&
+      Boolean(target?.href && !target.href.trim().startsWith('#'));
+
+    const clickWithOptionalNav = async (runClick) => {
+      if (!expectsNavigation) {
+        await runClick();
+        return;
+      }
+      const navPromise = page.waitForLoadState('domcontentloaded', { timeout: 5_000 }).catch(() => undefined);
+      await runClick();
+      await navPromise;
+    };
 
     switch (params.action) {
       case 'click':
-        if (locator) await locator.click({ timeout: 5_000 });
+        if (locator) await clickWithOptionalNav(() => locator.click({ timeout: 5_000 }));
         else if (coord) await page.mouse.click(coord[0], coord[1]);
         else throw new MipProtocolError(MIP_ERRORS.INVALID_PARAMS, 'click requires targetId, targetLabel, or coordinate.');
         break;
       case 'double_click':
-        if (locator) await locator.dblclick({ timeout: 5_000 });
+        if (locator) await clickWithOptionalNav(() => locator.dblclick({ timeout: 5_000 }));
         else if (coord) await page.mouse.dblclick(coord[0], coord[1]);
         else throw new MipProtocolError(MIP_ERRORS.INVALID_PARAMS, 'double_click requires target or coordinate.');
         break;
