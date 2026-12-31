@@ -149,7 +149,7 @@ with connect_mip_process(["banzai", "mip"]) as mip:
 
     check = mip.verify({"containsText": "Saved"})
     print(check["passed"])</code></pre></div>
-  <div class="note"><p><b>Coming soon to npm and PyPI.</b> Both packages will be named <code>modelinputprotocol</code>. Until then, the code is <a href="https://github.com/SayBanzai/modelinputprotocol">on GitHub</a>. The <a href="/specification">specification</a> is here now, and so is the JSON Schema: <a href="/schema/v0.1.json">https://modelinputprotocol.org/schema/v0.1.json</a></p></div>
+  <div class="note"><p><b>Live now:</b> <a href="https://www.npmjs.com/package/modelinputprotocol">npm (<code>modelinputprotocol@0.1.1</code>)</a>, <a href="https://pypi.org/project/modelinputprotocol/">PyPI (<code>modelinputprotocol==0.1.1</code>)</a>, and <a href="https://github.com/SayBanzai/modelinputprotocol">GitHub</a>. JSON Schema: <a href="/schema/v0.1.json">https://modelinputprotocol.org/schema/v0.1.json</a></p></div>
 
   <h2 id="conformance">Conformance</h2>
   <p>A host may call itself <b>MIP-0.1 Conformant</b> when it passes all ten core checks. Six make sure it answers correctly. The other four try something it must refuse: an old screen, a password field, an unapproved payment and an app outside its fence.</p>

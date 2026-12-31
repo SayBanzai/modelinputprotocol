@@ -7,7 +7,8 @@ name = "modelinputprotocol"
 version = "0.1.1"
 description = "Model Input Protocol (MIP v0.1) — zero-dependency Python SDK, fail-closed server, client, and 10-check conformance suite."
 readme = "README.md"
-license = { text = "Apache-2.0" }
+license = "Apache-2.0"
+license-files = ["LICENSE"]
 requires-python = ">=3.10"
 keywords = ["mip", "model-input-protocol", "mcp", "computer-use", "ai-agents", "accessibility"]
 dependencies = []
