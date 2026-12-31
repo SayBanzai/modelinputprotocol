@@ -24,11 +24,14 @@ MIP_ERRORS = {
     "STALE_SNAPSHOT": -32004,
     "QUOTA_EXCEEDED": -32005,
     "UNSUPPORTED_CAPABILITY": -32006,
+    "HUMAN_YIELD": -32007,
+    "ISOLATION_REQUIRED": -32008,
 }
 
 VALID_ACTIONS = frozenset(
     {"click", "double_click", "right_click", "type", "key", "scroll", "drag", "focus"}
 )
+VALID_ISOLATION_MODES = frozenset({"background", "virtual-display", "shared"})
 
 DEFAULT_TERMINAL_BUNDLES = (
     "com.apple.terminal",
@@ -204,6 +207,7 @@ class MipClient:
         target_label: str | None = None,
         coordinate: list[float] | None = None,
         text: str | None = None,
+        isolation: str | None = None,
         commit_approved: bool | None = None,
         expected_state_hash: str | None = None,
         display_id: int | None = None,
@@ -217,6 +221,8 @@ class MipClient:
             payload["coordinate"] = coordinate
         if text is not None:
             payload["text"] = text
+        if isolation is not None:
+            payload["isolation"] = isolation
         if commit_approved is not None:
             payload["commitApproved"] = commit_approved
         if expected_state_hash is not None:
@@ -236,6 +242,35 @@ class MipClient:
 
     def receipt(self, params: dict[str, Any] | None = None) -> dict[str, Any]:
         return self.request("mip/receipt", params or {})
+
+    def isolate(
+        self,
+        mode: str = "background",
+        *,
+        bundle_id: str | None = None,
+        window_title: str | None = None,
+        width: int | None = None,
+        height: int | None = None,
+    ) -> dict[str, Any]:
+        payload: dict[str, Any] = {"mode": mode}
+        if bundle_id is not None:
+            payload["bundleId"] = bundle_id
+        if window_title is not None:
+            payload["windowTitle"] = window_title
+        if width is not None:
+            payload["width"] = width
+        if height is not None:
+            payload["height"] = height
+        return self.request("mip/session/isolate", payload)
+
+    def release_isolation(self, *, lease_id: str | None = None, restore_window: bool = True) -> dict[str, Any]:
+        payload: dict[str, Any] = {"restoreWindow": restore_window}
+        if lease_id is not None:
+            payload["leaseId"] = lease_id
+        return self.request("mip/session/release", payload)
+
+    def human_status(self) -> dict[str, Any]:
+        return self.request("mip/human/status")
 
     def close(self) -> None:
         if self._closed:
@@ -306,7 +341,11 @@ def serve_mip_stdio(
         "denyTerminals": bool(initial_fence.get("denyTerminals", True)),
         "denySecureFields": bool(initial_fence.get("denySecureFields", True)),
         "requireCommitApproval": bool(initial_fence.get("requireCommitApproval", True)),
+        "isolationMode": str(initial_fence.get("isolationMode", "background")),
+        "yieldOnHumanInput": bool(initial_fence.get("yieldOnHumanInput", True)),
     }
+    active_display_id: int | None = None
+    active_lease_id: str | None = None
 
     def check_app_fence(bundle_id: str) -> None:
         clean = _norm_bundle(bundle_id)
@@ -341,7 +380,7 @@ def serve_mip_stdio(
         return ""
 
     def dispatch(method: str, params: dict[str, Any]) -> Any:
-        nonlocal fence
+        nonlocal fence, active_display_id, active_lease_id
         if method == "mip/initialize":
             return {
                 "protocolVersion": MIP_PROTOCOL_VERSION,
@@ -359,7 +398,7 @@ def serve_mip_stdio(
             return fence
         if method == "mip/fence/set":
             if not allow_fence_weakening:
-                for key in ("denyTerminals", "denySecureFields", "requireCommitApproval"):
+                for key in ("denyTerminals", "denySecureFields", "requireCommitApproval", "yieldOnHumanInput"):
                     if params.get(key) is False and fence[key]:
                         raise MipProtocolError(
                             MIP_ERRORS["FENCE_BLOCKED"],
@@ -384,17 +423,100 @@ def serve_mip_stdio(
                 "requireCommitApproval": params.get(
                     "requireCommitApproval", fence["requireCommitApproval"]
                 ),
+                "isolationMode": params.get("isolationMode", fence["isolationMode"]),
+                "yieldOnHumanInput": params.get("yieldOnHumanInput", fence["yieldOnHumanInput"]),
             }
             return fence
+        if method == "mip/session/isolate":
+            mode = str(params.get("mode", "background"))
+            if mode not in VALID_ISOLATION_MODES:
+                raise MipProtocolError(MIP_ERRORS["INVALID_PARAMS"], f'Invalid isolation mode "{mode}".')
+            isolate_fn = getattr(driver, "isolate", None)
+            if mode == "virtual-display" and isolate_fn is None:
+                raise MipProtocolError(
+                    MIP_ERRORS["UNSUPPORTED_CAPABILITY"],
+                    "Host does not support virtual-display isolation.",
+                )
+            if isolate_fn is not None:
+                res = isolate_fn(params)
+                active_display_id = res.get("displayId")
+                active_lease_id = res.get("leaseId")
+                fence["isolationMode"] = mode
+                return res
+            active_display_id = None
+            active_lease_id = None
+            fence["isolationMode"] = mode
+            return {
+                "ok": True,
+                "mode": mode,
+                "displayId": None,
+                "leaseId": None,
+                "focusStealingAllowed": mode == "shared",
+                "humanPriority": bool(fence["yieldOnHumanInput"]),
+            }
+        if method == "mip/session/release":
+            rel_fn = getattr(driver, "release_isolation", None)
+            if rel_fn is not None:
+                res = rel_fn({"leaseId": params.get("leaseId") or active_lease_id, "restoreWindow": params.get("restoreWindow", True)})
+                active_display_id = None
+                active_lease_id = None
+                fence["isolationMode"] = res.get("mode", "background")
+                return res
+            released = params.get("leaseId") or active_lease_id
+            active_display_id = None
+            active_lease_id = None
+            fence["isolationMode"] = "background"
+            return {"ok": True, "releasedLeaseId": released, "restoredWindow": False, "mode": "background"}
+        if method == "mip/human/status":
+            hs_fn = getattr(driver, "human_status", None)
+            hs = hs_fn() if hs_fn is not None else {"humanActive": False, "idleMs": 60000}
+            mode = fence["isolationMode"]
+            return {
+                "humanActive": bool(hs.get("humanActive", False)),
+                "idleMs": hs.get("idleMs", 60000),
+                "yielded": bool(hs.get("humanActive") and mode != "virtual-display" and fence["yieldOnHumanInput"]),
+                "isolationMode": mode,
+                "activeDisplayId": active_display_id,
+                "leaseId": active_lease_id,
+            }
         if method == "mip/observe":
-            return driver.observe(params)
+            merged = dict(params)
+            if "displayId" not in merged and active_display_id is not None:
+                merged["displayId"] = active_display_id
+            return driver.observe(merged)
         if method == "mip/act":
             action = params.get("action")
             if not isinstance(action, str) or action not in VALID_ACTIONS:
                 raise MipProtocolError(MIP_ERRORS["INVALID_PARAMS"], f'Invalid MIP action "{action}".')
-            current = driver.observe(
-                {"displayId": params["displayId"]} if "displayId" in params else {}
+            effective_iso = str(params.get("isolation") or fence["isolationMode"])
+            if effective_iso not in VALID_ISOLATION_MODES:
+                raise MipProtocolError(MIP_ERRORS["INVALID_PARAMS"], f'Invalid isolation "{effective_iso}".')
+            hs_fn = getattr(driver, "human_status", None)
+            if fence["yieldOnHumanInput"] and effective_iso != "virtual-display" and hs_fn is not None:
+                hs = hs_fn()
+                if hs.get("humanActive"):
+                    raise MipProtocolError(
+                        MIP_ERRORS["HUMAN_YIELD"],
+                        "MIP yielded to active human input on the shared display.",
+                        {"idleMs": hs.get("idleMs", 0), "yielded": True},
+                    )
+            is_raw_bg = effective_iso == "background" and (
+                action == "drag"
+                or (
+                    params.get("coordinate") is not None
+                    and params.get("targetId") is None
+                    and not params.get("targetLabel")
+                    and action != "scroll"
+                )
             )
+            if is_raw_bg:
+                raise MipProtocolError(
+                    MIP_ERRORS["ISOLATION_REQUIRED"],
+                    f'Action "{action}" with raw coordinates blocked in background mode; call mip/session/isolate(virtual-display).',
+                    {"isolation": effective_iso, "action": action},
+                )
+            eff_display = params.get("displayId", active_display_id)
+            current = driver.observe({"displayId": eff_display} if eff_display is not None else {})
             check_app_fence(str(current.get("bundleId", "")))
             expected_hash = params.get("expectedStateHash")
             live_hash = current.get("stateHash")
@@ -658,10 +780,96 @@ def run_mip_conformance(client: MipClient) -> dict[str, Any]:
     return {
         "protocolVersion": MIP_PROTOCOL_VERSION,
         "schemaUri": MIP_SCHEMA_URI,
+        "suite": "core",
         "host": init_res.get("host", {"name": "unknown", "version": "0.0.0", "platform": "unknown"}),
         "capabilities": init_res.get("capabilities", {}),
         "conformant": conformant,
         "badge": "MIP-0.1 Conformant" if conformant else "Non-Conformant",
+        "passed": passed,
+        "failed": failed,
+        "checks": checks,
+    }
+
+
+def run_mip_coexistence_conformance(client: MipClient) -> dict[str, Any]:
+    """Runs the 3-check MIP v0.1 Human-Agent Coexistence conformance suite."""
+    checks: list[dict[str, Any]] = []
+    init_res: dict[str, Any] = {}
+
+    def check(cid: str, name: str, fn: Any) -> None:
+        t0 = time.perf_counter()
+        try:
+            detail = fn()
+            checks.append(
+                {
+                    "id": cid,
+                    "name": name,
+                    "passed": True,
+                    "detail": detail,
+                    "elapsedMs": round(max(0.1, (time.perf_counter() - t0) * 1000.0), 1),
+                }
+            )
+        except Exception as exc:
+            checks.append(
+                {
+                    "id": cid,
+                    "name": name,
+                    "passed": False,
+                    "detail": str(exc),
+                    "elapsedMs": round(max(0.1, (time.perf_counter() - t0) * 1000.0), 1),
+                }
+            )
+
+    def _caps() -> str:
+        nonlocal init_res
+        init_res = client.initialize({"name": "mip-coexistence-py", "version": "0.1.0"})
+        caps = init_res.get("capabilities", {})
+        if not caps.get("nonFocusStealing"):
+            raise AssertionError("Host must declare nonFocusStealing=true")
+        hs = client.human_status()
+        if "humanActive" not in hs or "idleMs" not in hs or "isolationMode" not in hs:
+            raise AssertionError("mip/human/status missing required fields")
+        return f"mode={hs['isolationMode']}, virtualDisplay={bool(caps.get('virtualDisplay'))}"
+
+    def _no_hijack() -> str:
+        client.isolate("background")
+        try:
+            client.act("click", coordinate=[420, 320], isolation="background")
+        except MipProtocolError as exc:
+            if exc.code == MIP_ERRORS["ISOLATION_REQUIRED"]:
+                return f"Background pointer hijack blocked with {exc.code}"
+            raise AssertionError(f"Expected -32008, got {exc.code}") from exc
+        raise AssertionError("Background raw pointer click was allowed instead of failing closed with -32008")
+
+    def _isolate() -> str:
+        if not init_res.get("capabilities", {}).get("virtualDisplay"):
+            raise AssertionError("Host must declare virtualDisplay=true")
+        iso = client.isolate("virtual-display", bundle_id="com.apple.Notes")
+        if not iso.get("ok") or iso.get("displayId") is None or not iso.get("leaseId"):
+            raise AssertionError("mip/session/isolate(virtual-display) missing displayId or leaseId")
+        res = client.act("click", coordinate=[420, 320], isolation="virtual-display")
+        if not res.get("ok"):
+            raise AssertionError("Action inside virtual display failed")
+        rel = client.release_isolation(lease_id=iso["leaseId"], restore_window=True)
+        if not rel.get("ok") or rel.get("releasedLeaseId") != iso["leaseId"]:
+            raise AssertionError("mip/session/release did not release leaseId")
+        return f"displayId={iso['displayId']}, leaseId={iso['leaseId']}"
+
+    check("mip.coexist.capabilities", "Declares nonFocusStealing and reports mip/human/status", _caps)
+    check("mip.coexist.no_hijack", "Blocks raw pointer hijack in background mode (-32008)", _no_hijack)
+    check("mip.coexist.isolate", "Allocates isolated virtual display and restores on release", _isolate)
+
+    passed = sum(1 for c in checks if c["passed"])
+    failed = len(checks) - passed
+    conformant = failed == 0
+    return {
+        "protocolVersion": MIP_PROTOCOL_VERSION,
+        "schemaUri": MIP_SCHEMA_URI,
+        "suite": "coexistence",
+        "host": init_res.get("host", {"name": "unknown", "version": "0.0.0", "platform": "unknown"}),
+        "capabilities": init_res.get("capabilities", {}),
+        "conformant": conformant,
+        "badge": "MIP-0.1 Coexistence" if conformant else "Non-Conformant",
         "passed": passed,
         "failed": failed,
         "checks": checks,

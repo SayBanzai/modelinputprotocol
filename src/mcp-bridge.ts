@@ -8,7 +8,17 @@
 import type { Readable, Writable } from 'node:stream';
 import type { MipClient } from './client.ts';
 import { attachJsonRpcReader, writeJsonRpcFrame } from './framing.ts';
-import { MIP_PROTOCOL_VERSION, MIP_SCHEMA_URI, type MipActParams, type MipFencePatch, type MipObserveParams, type MipReceiptParams, type MipVerifyParams } from './types.ts';
+import {
+  MIP_PROTOCOL_VERSION,
+  MIP_SCHEMA_URI,
+  type MipActParams,
+  type MipFencePatch,
+  type MipIsolateParams,
+  type MipObserveParams,
+  type MipReceiptParams,
+  type MipReleaseParams,
+  type MipVerifyParams,
+} from './types.ts';
 
 export interface MipMcpBridgeOptions {
   readonly mipClient: MipClient;
@@ -97,6 +107,41 @@ const MCP_TOOLS = [
       },
     },
   },
+  {
+    name: 'mip_isolate',
+    description:
+      'Switch MIP execution plane to "background" (non-focus-stealing AX only) or "virtual-display" (isolated off-screen display so the human keeps working uninterrupted).',
+    inputSchema: {
+      type: 'object',
+      required: ['mode'],
+      properties: {
+        mode: { type: 'string', enum: ['background', 'virtual-display', 'shared'] },
+        bundleId: { type: 'string' },
+        windowTitle: { type: 'string' },
+        width: { type: 'number' },
+        height: { type: 'number' },
+      },
+    },
+  },
+  {
+    name: 'mip_release',
+    description: 'Release an allocated virtual-display lease and restore any staged window back to its original screen.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        leaseId: { type: 'string' },
+        restoreWindow: { type: 'boolean' },
+      },
+    },
+  },
+  {
+    name: 'mip_human_status',
+    description: 'Check live human presence, idle time, yield state, and active isolation plane before acting.',
+    inputSchema: {
+      type: 'object',
+      properties: {},
+    },
+  },
 ];
 
 export function startMipMcpBridge(options: MipMcpBridgeOptions): Promise<number> {
@@ -170,6 +215,9 @@ export function startMipMcpBridge(options: MipMcpBridgeOptions): Promise<number>
               data = args.op === 'set' ? await mipClient.setFence(args as unknown as MipFencePatch) : await mipClient.getFence();
             } else if (name === 'mip_verify') data = await mipClient.verify(args as unknown as MipVerifyParams);
             else if (name === 'mip_receipt') data = await mipClient.receipt(args as unknown as MipReceiptParams);
+            else if (name === 'mip_isolate') data = await mipClient.isolate(args as unknown as MipIsolateParams);
+            else if (name === 'mip_release') data = await mipClient.releaseIsolation(args as unknown as MipReleaseParams);
+            else if (name === 'mip_human_status') data = await mipClient.humanStatus();
             else throw new Error(`Unknown MIP tool "${name}".`);
 
             if (id !== undefined) {

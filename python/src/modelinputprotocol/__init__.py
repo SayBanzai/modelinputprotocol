@@ -13,6 +13,7 @@ from .protocol import (
     MipProtocolError,
     connect_mip_process,
     read_jsonrpc_frame,
+    run_mip_coexistence_conformance,
     run_mip_conformance,
     serve_mip_stdio,
     write_jsonrpc_frame,
@@ -34,4 +35,5 @@ __all__ = [
     "write_jsonrpc_frame",
     "serve_mip_stdio",
     "run_mip_conformance",
+    "run_mip_coexistence_conformance",
 ]

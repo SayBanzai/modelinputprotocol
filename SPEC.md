@@ -10,11 +10,12 @@
 The **Model Context Protocol (MCP)** connects models to headless tools, APIs, and data sources.  
 The **Model Input Protocol (MIP)** is the companion open protocol that connects models and agents to **human input surfaces**—pointer, keyboard, shortcuts, accessibility trees, and screen state—through a single, two-way, fail-closed JSON-RPC 2.0 interface.
 
-Unlike raw screenshot-and-click loops, every MIP v0.1 host enforces four invariants in host code:
+Unlike raw screenshot-and-click loops that hijack your cursor and screen, every MIP v0.1 host enforces five invariants in host code:
 1. **Structured Observation First:** Accessibility trees, semantic element IDs, and UI state hashes (`stateHash`) precede pixel capture.
-2. **Fail-Closed Fences:** Denied applications, terminal emulators (GUI-to-shell escalation), allowlists, and password/secure fields are blocked before any OS input event fires.
+2. **Fail-Closed Fences:** Denied applications, terminal emulators (GUI-to-shell escalation), allowlists, and password/secure fields are blocked before any OS input event fires. Clients cannot weaken mandatory rails.
 3. **Commit-Boundary Gates:** High-consequence actions (`Send`, `Pay`, `Delete`, `Deploy`, `Publish`, `Purchase`, `Transfer`, `Submit`) require explicit `commitApproved: true` and host policy opt-in.
 4. **Deterministic Verification & Receipts:** Actions reject stale `expectedStateHash` snapshots (`-32004`), return post-action state diffs, and emit verifiable receipts.
+5. **Human Coexistence (Work While Agents Run):** Agents default to `background` (non-focus-stealing semantic AX) or allocate an off-screen `virtual-display` plane (`mip/session/isolate`). Hosts fail closed with `-32008` (`MIP_ISOLATION_REQUIRED`) rather than hijacking the human cursor, and yield immediately with `-32007` (`MIP_HUMAN_YIELD`) whenever human input occurs on a shared plane.
 
 ## 2. Transport & Framing
 
@@ -36,21 +37,27 @@ Servers MUST accept both frames on input and reply using the framing style of ea
 | `mip/fence/set` | Client -> Host | Narrow or configure `FencePolicy` (hosts MAY refuse weakening mandatory safety rails). |
 | `mip/verify` | Client -> Host | Deterministically verify current UI state against `expectedStateHash`, `changedFromHash`, `containsText`, `absentText`, or `bundleId`. |
 | `mip/receipt` | Client -> Host | Retrieve audit / ROI receipts (optionally Ed25519-signed). |
+| `mip/session/isolate` | Client -> Host | Switch execution plane to `background` (zero cursor takeover) or `virtual-display` (off-screen display lease + window staging). |
+| `mip/session/release` | Client -> Host | Release a virtual display lease and restore any staged window to its original bounds. |
+| `mip/human/status` | Client -> Host | Query live human presence, idle duration, yield status, and active isolation plane. |
 
 ## 4. Standard Error Codes
 
 | Code | Name | Meaning |
 | --- | --- | --- |
-| `-32001` | `MIP_FENCE_BLOCKED` | Target app/window is denied, outside `allowedApps`, or blocked as a terminal emulator. |
+| `-32001` | `MIP_FENCE_BLOCKED` | Target app/window is denied, outside `allowedApps`, blocked as a terminal, or client tried weakening mandatory fences. |
 | `-32002` | `MIP_COMMIT_APPROVAL_REQUIRED` | Target crosses a commit boundary without `commitApproved: true` or host opt-in. |
 | `-32003` | `MIP_SECURE_FIELD_BLOCKED` | Target or payload touches a password, keychain, OTP, or secret input field. |
 | `-32004` | `MIP_STALE_SNAPSHOT` | `expectedStateHash` does not match the current observed UI state hash. |
-| `-32005` | `MIP_QUOTA_EXCEEDED` | Host rate limit or seat/trial action quota reached. |
+| `-32005` | `MIP_QUOTA_EXCEEDED` | Host rate limit or seat/trial action quota reached (includes `upgradeUrl`). |
 | `-32006` | `MIP_UNSUPPORTED_CAPABILITY` | Action or observation mode not supported by this host. |
+| `-32007` | `MIP_HUMAN_YIELD` | Human input detected on a shared display; host paused and yielded control immediately. |
+| `-32008` | `MIP_ISOLATION_REQUIRED` | Action in `background` mode would hijack the human cursor or steal focus; request `virtual-display` via `mip/session/isolate`. |
 
 ## 5. Conformance
 
-An implementation is **MIP-0.1 Conformant** if and only if it passes all 10 checks of `runMipConformance` (`packages/mip/src/conformance.ts`).
+- **MIP-0.1 Conformant:** Passes all 10 checks of `runMipConformance` (`npx modelinputprotocol conformance -- <cmd>`).
+- **MIP-0.1 Coexistence:** Passes all 3 human-coexistence checks of `runMipCoexistenceConformance` (`npx modelinputprotocol conformance --coexistence -- <cmd>`), certifying uninterrupted parallel human work.
 
 ## 6. MCP Interoperability
 

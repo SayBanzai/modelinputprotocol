@@ -1,8 +1,9 @@
 /**
- * Cloudflare Worker for https://modelinputprotocol.org (+ 301 redirect from modelinputprotocol.com)
+ * Cloudflare Worker for https://modelinputprotocol.org (documentation) and https://modelinputprotocol.com (seats and certification)
  *
  * Serves:
- *   - `301` canonical redirect from `modelinputprotocol.com` / `www.*` -> `https://modelinputprotocol.org`
+ *   - `301` redirect from `www.*` to the same domain without it
+ *   - `/?checkout=…`, where Stripe sends buyers back to: site/commercial.html
  *   - Static specification site, `/schema/v0.1.json`, and `/registry.json` via Workers Assets
  *   - `GET  /badge/:hostId.svg` — Dynamic SVG conformance badges for README embedding
  *   - `GET  /api/catalog`       — Commercial Banzai MIP seat & vendor certification pricing catalog
@@ -22,6 +23,8 @@ export interface MipRegistryHost {
   readonly version: string;
   readonly badge: string;
   readonly conformanceScore: string;
+  readonly coexistenceBadge?: string;
+  readonly coexistenceScore?: string;
 }
 
 export interface MipRegistryDoc {
@@ -350,10 +353,16 @@ async function verifyCertWithWebCrypto(
   return { valid, digestMatch, signatureValid, expired, ...(reason ? { reason } : {}) };
 }
 
+export interface MipStaticAsset {
+  readonly contentType: string;
+  readonly body: string;
+}
+
 export function createMipWorkerHandler(
   registry: MipRegistryDoc = registryData as unknown as MipRegistryDoc,
   fetchImpl: typeof fetch = fetch,
   fallbackSiteHtml?: string,
+  staticAssets?: Record<string, MipStaticAsset>,
 ) {
   return {
     async fetch(request: Request, env: MipWorkerEnv): Promise<Response> {
@@ -388,11 +397,20 @@ export function createMipWorkerHandler(
 
       const badgeMatch = /^\/badge\/([a-z0-9_-]+)\.svg$/i.exec(path);
       if (request.method === 'GET' && badgeMatch) {
-        const id = badgeMatch[1]!.toLowerCase();
+        const rawSlug = badgeMatch[1]!.toLowerCase();
+        const isCoexist = rawSlug.endsWith('-coexistence');
+        const id = isCoexist ? rawSlug.slice(0, -'-coexistence'.length) : rawSlug;
         const host = registry.hosts.find((h) => h.id.toLowerCase() === id);
-        const svg = host
-          ? renderConformanceBadgeSvg('MIP-0.1', `${host.name} ${host.conformanceScore}`, '#10b981')
-          : renderConformanceBadgeSvg('MIP-0.1', 'Unlisted', '#64748b');
+        let svg: string;
+        if (isCoexist) {
+          svg = host?.coexistenceScore
+            ? renderConformanceBadgeSvg('MIP Coexistence', `${host.name} ${host.coexistenceScore}`, '#10b981')
+            : renderConformanceBadgeSvg('MIP Coexistence', 'Unlisted', '#64748b');
+        } else {
+          svg = host
+            ? renderConformanceBadgeSvg('MIP-0.1', `${host.name} ${host.conformanceScore}`, '#10b981')
+            : renderConformanceBadgeSvg('MIP-0.1', 'Unlisted', '#64748b');
+        }
         return new Response(svg, {
           status: 200,
           headers: {
@@ -636,7 +654,24 @@ export function createMipWorkerHandler(
       }
 
       if (env.ASSETS) {
-        return env.ASSETS.fetch(request);
+        // Stripe sends buyers back to the front page; their license is on the shop page.
+        const shop = path === '/' && url.searchParams.has('checkout');
+        return env.ASSETS.fetch(shop ? new Request(new URL('/commercial', url), request) : request);
+      }
+      if (request.method === 'GET' && staticAssets) {
+        const shop = path === '/' && url.searchParams.has('checkout');
+        const cleanPath = shop ? '/commercial.html' : path === '/' ? '/index.html' : path.replace(/\/+$/, '');
+        const candidate = staticAssets[cleanPath] ?? staticAssets[`${cleanPath}.html`];
+        if (candidate) {
+          return new Response(candidate.body, {
+            status: 200,
+            headers: {
+              'Content-Type': candidate.contentType,
+              'Cache-Control': 'public, max-age=300',
+              'X-Content-Type-Options': 'nosniff',
+            },
+          });
+        }
       }
       if (request.method === 'GET' && (path === '/' || path === '/index.html') && fallbackSiteHtml) {
         return new Response(fallbackSiteHtml, {

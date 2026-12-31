@@ -77,3 +77,4 @@ pre{margin:0;padding:16px;overflow-x:auto;font-size:13px;line-height:1.65;color:
 .map{grid-template-columns:minmax(0,1fr);gap:12px}.map svg{height:26px}.map path{display:none}.map svg{background:linear-gradient(var(--quiet),var(--quiet)) center/1.5px 100% no-repeat}}
 @media (max-width:600px){.bar nav{display:none}.rules{grid-template-columns:minmax(0,1fr)}.lede{font-size:18px}th,td{padding:10px 12px}td code{white-space:normal}.steps>li{padding-left:0}.steps>li::after{display:none}.steps h3{padding-left:40px}}
 @media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+td:first-child code { white-space: nowrap; }

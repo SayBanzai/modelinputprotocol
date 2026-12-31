@@ -17,7 +17,11 @@ export const MIP_ERRORS = Object.freeze({
   STALE_SNAPSHOT: -32004,
   QUOTA_EXCEEDED: -32005,
   UNSUPPORTED_CAPABILITY: -32006,
+  HUMAN_YIELD: -32007,
+  ISOLATION_REQUIRED: -32008,
 } as const);
+
+export type MipIsolationMode = 'background' | 'virtual-display' | 'shared';
 
 export type MipErrorCode = (typeof MIP_ERRORS)[keyof typeof MIP_ERRORS];
 
@@ -49,6 +53,8 @@ export interface MipCapabilities {
   readonly ocr: boolean;
   readonly pixels: boolean;
   readonly nonFocusStealing: boolean;
+  readonly virtualDisplay?: boolean;
+  readonly humanYield?: boolean;
   readonly fences: boolean;
   readonly commitGates: boolean;
   readonly receipts: boolean;
@@ -117,6 +123,8 @@ export interface MipActParams {
   readonly deltaX?: number;
   readonly deltaY?: number;
   readonly preferSemantic?: boolean;
+  readonly noPointerFallback?: boolean;
+  readonly isolation?: MipIsolationMode;
   readonly commitApproved?: boolean;
   readonly expectedStateHash?: string;
   readonly displayId?: number;
@@ -144,6 +152,8 @@ export interface MipFencePolicy {
   readonly denyTerminals: boolean;
   readonly denySecureFields: boolean;
   readonly requireCommitApproval: boolean;
+  readonly isolationMode?: MipIsolationMode;
+  readonly yieldOnHumanInput?: boolean;
 }
 
 export interface MipFencePatch {
@@ -152,6 +162,47 @@ export interface MipFencePatch {
   readonly denyTerminals?: boolean;
   readonly denySecureFields?: boolean;
   readonly requireCommitApproval?: boolean;
+  readonly isolationMode?: MipIsolationMode;
+  readonly yieldOnHumanInput?: boolean;
+}
+
+export interface MipIsolateParams {
+  readonly mode: MipIsolationMode;
+  readonly bundleId?: string;
+  readonly windowTitle?: string;
+  readonly width?: number;
+  readonly height?: number;
+}
+
+export interface MipIsolateResult {
+  readonly ok: true;
+  readonly mode: MipIsolationMode;
+  readonly displayId: number | null;
+  readonly leaseId: string | null;
+  readonly stagedBundleId?: string;
+  readonly focusStealingAllowed: boolean;
+  readonly humanPriority: boolean;
+}
+
+export interface MipReleaseParams {
+  readonly leaseId?: string;
+  readonly restoreWindow?: boolean;
+}
+
+export interface MipReleaseResult {
+  readonly ok: true;
+  readonly releasedLeaseId: string | null;
+  readonly restoredWindow: boolean;
+  readonly mode: MipIsolationMode;
+}
+
+export interface MipHumanStatusResult {
+  readonly humanActive: boolean;
+  readonly idleMs: number;
+  readonly yielded: boolean;
+  readonly isolationMode: MipIsolationMode;
+  readonly activeDisplayId: number | null;
+  readonly leaseId: string | null;
 }
 
 export interface MipVerifyParams {
@@ -193,6 +244,9 @@ export interface MipHostDriver {
   observe(params: MipObserveParams): Promise<MipObserveResult>;
   act(params: MipActParams): Promise<MipActResult>;
   receipt(params: MipReceiptParams): Promise<unknown>;
+  isolate?(params: MipIsolateParams): Promise<MipIsolateResult>;
+  releaseIsolation?(params: MipReleaseParams): Promise<MipReleaseResult>;
+  humanStatus?(): Promise<{ readonly humanActive: boolean; readonly idleMs: number }>;
   dispose?(): Promise<void>;
 }
 
@@ -207,10 +261,11 @@ export interface MipConformanceCheck {
 export interface MipConformanceReport {
   readonly protocolVersion: typeof MIP_PROTOCOL_VERSION;
   readonly schemaUri: typeof MIP_SCHEMA_URI;
+  readonly suite?: 'core' | 'coexistence';
   readonly host: MipHostInfo;
   readonly capabilities: MipCapabilities;
   readonly conformant: boolean;
-  readonly badge: 'MIP-0.1 Conformant' | 'Non-Conformant';
+  readonly badge: 'MIP-0.1 Conformant' | 'MIP-0.1 Coexistence' | 'Non-Conformant';
   readonly passed: number;
   readonly failed: number;
   readonly checks: readonly MipConformanceCheck[];

@@ -1,121 +1,71 @@
 <!doctype html>
 <html lang="en">
 <head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Model Input Protocol (MIP v0.1) — Open Standard for Safe Pointer, Keyboard &amp; UI Control</title>
-  <meta name="description" content="MCP connects models to tools and data. MIP connects models to cursor, keyboard, and UI surfaces over fail-closed JSON-RPC 2.0." />
-  <style>
-    :root {
-      --bg: #090b0f;
-      --surface: #10141c;
-      --surface-2: #151b26;
-      --line: rgba(255, 255, 255, 0.1);
-      --line-strong: rgba(255, 255, 255, 0.2);
-      --text: #f3f5f8;
-      --muted: #98a2b3;
-      --accent: #34d399;
-      --accent-soft: rgba(52, 211, 153, 0.12);
-      --warn: #fbbf24;
-      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-      --sans: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
-    }
-    * { box-sizing: border-box; }
-    html, body { margin: 0; padding: 0; background: var(--bg); color: var(--text); font-family: var(--sans); line-height: 1.55; -webkit-font-smoothing: antialiased; }
-    a { color: var(--accent); text-decoration: none; }
-    a:hover { text-decoration: underline; }
-    .wrap { max-width: 1120px; margin: 0 auto; padding: 0 24px; }
-    header { position: sticky; top: 0; z-index: 20; background: rgba(9, 11, 15, 0.85); backdrop-filter: blur(12px); border-bottom: 1px solid var(--line); }
-    .nav { display: flex; align-items: center; justify-content: space-between; height: 60px; gap: 16px; }
-    .brand { display: flex; align-items: center; gap: 10px; font-weight: 600; letter-spacing: -0.02em; color: var(--text); }
-    .pill { font-family: var(--mono); font-size: 11px; padding: 3px 8px; border: 1px solid var(--line-strong); border-radius: 999px; color: var(--accent); background: var(--accent-soft); }
-    .nav-links { display: flex; gap: 18px; font-size: 13px; color: var(--muted); }
-    .nav-links a { color: var(--muted); }
-    .nav-links a:hover { color: var(--text); text-decoration: none; }
-    section { padding: 68px 0; border-bottom: 1px solid var(--line); }
-    .kicker { font-family: var(--mono); font-size: 12px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--accent); margin-bottom: 14px; }
-    h1 { font-size: clamp(34px, 5vw, 56px); line-height: 1.06; letter-spacing: -0.03em; margin: 0 0 20px; max-width: 18ch; }
-    h2 { font-size: 26px; letter-spacing: -0.02em; margin: 0 0 12px; }
-    h3 { font-size: 16px; margin: 0 0 8px; }
-    .lead { font-size: 18px; color: var(--muted); max-width: 64ch; margin: 0 0 28px; }
-    .hero-grid { display: grid; grid-template-columns: 1.15fr 0.85fr; gap: 28px; align-items: start; }
-    .two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
-    .three-col { display: grid; grid-template-columns: repeat(3, 1fr); gap: 20px; }
-    .grid-4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; }
-    @media (max-width: 860px) { .hero-grid, .two-col, .three-col, .grid-4 { grid-template-columns: 1fr !important; } }
-    .card { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 20px; }
-    .card-tight { padding: 16px; }
-    .card-featured { border-color: rgba(52, 211, 153, 0.45); background: linear-gradient(180deg, rgba(52, 211, 153, 0.06), var(--surface) 45%); }
-    .actions { display: flex; flex-wrap: wrap; gap: 12px; }
-    .btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; padding: 10px 16px; border-radius: 7px; font-size: 13px; font-weight: 600; border: 1px solid var(--line-strong); color: var(--text); background: var(--surface-2); cursor: pointer; }
-    .btn-primary { background: var(--accent); color: #051610; border-color: var(--accent); }
-    .btn:hover { opacity: 0.92; text-decoration: none; }
-    .price { font-size: 32px; font-weight: 700; letter-spacing: -0.03em; margin: 10px 0 4px; }
-    .price span { font-size: 13px; font-weight: 400; color: var(--muted); }
-    pre { margin: 0; padding: 14px 16px; background: #06080c; border: 1px solid var(--line); border-radius: 8px; overflow-x: auto; font-family: var(--mono); font-size: 12px; line-height: 1.55; color: #dbe4f0; }
-    code { font-family: var(--mono); font-size: 0.92em; color: #dbe4f0; }
-    .muted { color: var(--muted); font-size: 14px; }
-    .mono { font-family: var(--mono); }
-    table { width: 100%; border-collapse: collapse; font-size: 13px; }
-    th, td { text-align: left; padding: 12px 14px; border-bottom: 1px solid var(--line); vertical-align: top; }
-    th { font-family: var(--mono); font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); background: rgba(255,255,255,0.02); }
-    .badge { display: inline-block; font-family: var(--mono); font-size: 11px; padding: 3px 8px; border-radius: 4px; background: var(--accent-soft); color: var(--accent); border: 1px solid rgba(52, 211, 153, 0.35); }
-    .err-code { font-family: var(--mono); color: var(--warn); font-weight: 600; }
-    .tabs { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
-    .tab { font-family: var(--mono); font-size: 12px; padding: 6px 12px; border-radius: 6px; border: 1px solid var(--line); background: var(--surface-2); color: var(--muted); cursor: pointer; }
-    .tab.active { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
-    .copy-row { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; gap: 12px; }
-    .status-note { margin-top: 12px; font-family: var(--mono); font-size: 12px; color: var(--warn); min-height: 18px; }
-    footer { padding: 36px 0; color: var(--muted); font-size: 13px; }
-  </style>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>What is the Model Input Protocol (MIP)?</title>
+<meta name="description" content="MIP is an open protocol for connecting AI agents to the screen, mouse and keyboard. MCP gives models tools. MIP gives them hands.">
+<link rel="canonical" href="https://modelinputprotocol.org/">
+<meta property="og:type" content="website"><meta property="og:site_name" content="Model Input Protocol"><meta property="og:url" content="https://modelinputprotocol.org/"><meta property="og:title" content="What is the Model Input Protocol (MIP)?"><meta property="og:description" content="MIP is an open protocol for connecting AI agents to the screen, mouse and keyboard. MCP gives models tools. MIP gives them hands.">
+<meta name="twitter:card" content="summary">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme:light)"><meta name="theme-color" content="#0c0c0d" media="(prefers-color-scheme:dark)">
+<link rel="icon" href="/mark.svg" type="image/svg+xml"><link rel="stylesheet" href="/site.css"><script src="/site.js" defer></script>
 </head>
 <body>
-  <header>
-    <div class="wrap nav">
-      <div class="brand">
-        <span>Model Input Protocol</span>
-        <span class="pill">MIP v0.1</span>
-      </div>
-      <nav class="nav-links">
-        <a href="#comparison">MCP + MIP</a>
-        <a href="#invariants">Invariants</a>
-        <a href="#methods">Spec</a>
-        <a href="#registry">Registry</a>
-        <a href="#pricing">Banzai &amp; Certify</a>
-        <a href="#install">SDKs</a>
-      </nav>
-    </div>
-  </header>
+<a class="skip" href="#main">Skip to the text</a>
+<header class="top"><div>
+  <div class="bar"><a class="brand" href="/"><svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" fill="#d3261f"/><path d="M9.6 7.4 24.4 14.9a.9.9 0 0 1-.13 1.66l-5.9 1.9-2.5 5.9a.9.9 0 0 1-1.7-.1L8.35 8.5a.9.9 0 0 1 1.25-1.1Z" fill="#fff"/></svg><span>Model Input Protocol</span></a><span class="ver">Version 0.1, draft</span>
+    <nav aria-label="More"><a href="/schema/v0.1.json">JSON Schema</a><a href="https://github.com/SayBanzai/modelinputprotocol">GitHub</a><a href="https://saybanzai.com/">Banzai</a></nav></div>
+  <nav class="tabs" aria-label="Main"><a href="/" aria-current="page">Documentation</a><a href="/specification">Specification</a><a href="/#registry">Registry</a></nav>
+</div></header>
+<div class="page">
+<nav class="side" aria-label="Pages"><b>Get started</b><ul><li><a href="/" aria-current="page">What is MIP?</a></li><li><a href="/#mcp">MIP and MCP</a></li><li><a href="/#how">How it works</a></li><li><a href="/#safety">Safety</a></li></ul><b>Build with MIP</b><ul><li><a href="/#sdks">SDKs</a></li><li><a href="/#conformance">Conformance</a></li><li><a href="/#registry">Registry</a></li></ul><b>Specification</b><ul><li><a href="/specification">Overview</a></li><li><a href="/specification#transport">Transport</a></li><li><a href="/specification#methods">Methods</a></li><li><a href="/specification#errors">Error codes</a></li></ul><b>From the creators</b><ul><li><a href="https://saybanzai.com/">Banzai</a></li><li><a href="https://skimpcode.com/">SkimpCode</a></li></ul></nav>
+<main id="main">
+  <p class="kind">Get started</p>
+  <h1>What is the Model Input Protocol (MIP)?</h1>
+  <p class="lede">MIP is an open protocol for connecting AI agents to the screen, mouse and keyboard of a computer.</p>
+  <p>With MIP, an agent can read the buttons and fields in an app, click and type in them, check that it worked, and leave a record of what it did. It uses the same few messages for every app.</p>
+  <p>MCP gives a model tools. MIP gives it hands, for the apps that only have a screen.</p>
+  <div class="map" role="img" aria-label="AI agents on one side, apps on the other, and MIP between them. Messages go both ways.">
+  <ul><li><b>Coding agents</b>Claude Code, Codex</li><li><b>Voice agents</b>Banzai</li><li><b>Your own agent</b>TypeScript or Python</li></ul>
+  <svg viewBox="0 0 56 100" preserveAspectRatio="none" aria-hidden="true"><path d="M0 16H18Q28 16 28 30V50H56M0 50H56M0 84H18Q28 84 28 70V50"/></svg><div class="hub"><b>MIP</b>One protocol for screen, mouse and keyboard</div><svg viewBox="0 0 56 100" preserveAspectRatio="none" aria-hidden="true" style="transform:scaleX(-1)"><path d="M0 16H18Q28 16 28 30V50H56M0 50H56M0 84H18Q28 84 28 70V50"/></svg>
+  <ul><li><b>Desktop apps</b>Notes, Mail, Numbers</li><li><b>Websites</b>Forms and dashboards</li><li><b>Older software</b>Anything without an API</li></ul>
+</div>
 
-  <main>
-    <section>
-      <div class="wrap hero-grid">
-        <div>
-          <div class="kicker">Open Standard &middot; Apache-2.0 &middot; TypeScript &amp; Python SDKs</div>
-          <h1>MCP gives models tools. MIP gives models hands.</h1>
-          <p class="lead">
-            The Model Input Protocol (MIP) is the two-way, fail-closed JSON-RPC 2.0 protocol connecting AI agents to cursor, keyboard, shortcuts, accessibility trees, and deterministic UI state hashes.
-          </p>
-          <div class="actions">
-            <a class="btn btn-primary" href="#pricing">Get Reference Host #1 (Banzai)</a>
-            <a class="btn" href="./schema/v0.1.json">JSON Schema v0.1</a>
-            <a class="btn" href="./registry.json">Registry JSON</a>
-          </div>
-        </div>
-        <div class="card">
-          <div class="copy-row">
-            <span class="mono muted">wire / mip/observe -> mip/act</span>
-            <span class="badge">schema/v0.1.json</span>
-          </div>
-<pre>{
+  <h2 id="enable">What can MIP enable?</h2>
+  <ul>
+    <li>Keep working on your computer while agents operate in the background or on an isolated virtual display.</li>
+    <li>An agent fills in a form in an app that has no API.</li>
+    <li>It presses a button by name, instead of guessing where it is in a picture.</li>
+    <li>It stops when the screen has changed, or yields immediately when you touch the mouse or keyboard.</li>
+    <li>It gets everything ready, and a person decides on Send, Pay or Delete.</li>
+  </ul>
+
+  <h2 id="mcp">MIP and MCP</h2>
+  <p>The <a href="https://modelcontextprotocol.io/">Model Context Protocol</a> and MIP do different jobs and work well together.</p>
+  <div class="scroll"><table>
+    <thead><tr><th scope="col"></th><th scope="col">MCP</th><th scope="col">MIP</th></tr></thead>
+    <tbody>
+      <tr><th scope="row">Connects a model to</th><td>Tools, APIs and data</td><td>Screen, mouse and keyboard</td></tr>
+      <tr><th scope="row">A typical call</th><td>Search a database</td><td>Press Save in this window</td></tr>
+      <tr><th scope="row">Main risk it handles</th><td>What a tool may access</td><td>What a click may set off</td></tr>
+      <tr><th scope="row">Messages</th><td>JSON-RPC 2.0</td><td>JSON-RPC 2.0</td></tr>
+    </tbody>
+  </table></div>
+  <p>Already have an MCP client? The MIP bridge offers any MIP host to it as eight MCP tools: <code>mip_observe</code>, <code>mip_act</code>, <code>mip_fence</code>, <code>mip_verify</code>, <code>mip_receipt</code>, <code>mip_isolate</code>, <code>mip_release</code> and <code>mip_human_status</code>.</p>
+
+  <h2 id="how">How it works</h2>
+  <p>A <b>client</b> is the agent. A <b>host</b> is the program that can see and use the computer. They exchange four kinds of message, in this order.</p>
+  <ol class="steps">
+    <li><h3>Observe</h3><p>The client asks what is on screen. The host answers with a list of controls and a <code>stateHash</code>, a short fingerprint of the screen.</p><div class="code"><header><span>mip/observe</span><button type="button" class="copy">Copy</button></header><pre tabindex="0"><code>{
   "jsonrpc": "2.0",
   "id": 1,
   "method": "mip/observe",
-  "params": { "mode": "ax", "maxItems": 40 }
-}
-// -> { bundleId: "com.apple.Notes", stateHash: "wl:9f2a", slice: "[1] button \"Save\" ..." }
-
-{
+  "params": {
+    "mode": "ax",
+    "maxItems": 40
+  }
+}</code></pre></div></li>
+    <li><h3>Act</h3><p>The client names a control and sends the fingerprint back. If the screen has changed, the host refuses, and nothing is pressed.</p><div class="code"><header><span>mip/act</span><button type="button" class="copy">Copy</button></header><pre tabindex="0"><code>{
   "jsonrpc": "2.0",
   "id": 2,
   "method": "mip/act",
@@ -125,272 +75,105 @@
     "targetLabel": "Save",
     "expectedStateHash": "wl:9f2a"
   }
-}</pre>
-        </div>
-      </div>
-    </section>
+}</code></pre></div></li>
+    <li><h3>Verify</h3><p>The client says what should be true now. The host checks the screen and answers pass or fail.</p><div class="code"><header><span>mip/verify</span><button type="button" class="copy">Copy</button></header><pre tabindex="0"><code>{
+  "jsonrpc": "2.0",
+  "id": 3,
+  "method": "mip/verify",
+  "params": {
+    "changedFromHash": "wl:9f2a",
+    "containsText": "Saved"
+  }
+}</code></pre></div></li>
+    <li><h3>Receipt</h3><p>The host keeps a record of what was done, which can be signed.</p><div class="code"><header><span>mip/receipt</span><button type="button" class="copy">Copy</button></header><pre tabindex="0"><code>{
+  "jsonrpc": "2.0",
+  "id": 4,
+  "method": "mip/receipt",
+  "params": {
+    "signed": true
+  }
+}</code></pre></div></li>
+  </ol>
 
-    <section id="comparison">
-      <div class="wrap">
-        <div class="kicker">Architecture</div>
-        <h2>Companion to MCP, not a replacement</h2>
-        <div class="two-col" style="margin-top: 20px;">
-          <div class="card">
-            <h3>Model Context Protocol (MCP)</h3>
-            <p class="muted">Connects models to headless APIs, databases, repositories, and structured tool schemas.</p>
-            <pre>tools/list -> tools/call -> resources/read</pre>
-          </div>
-          <div class="card card-featured">
-            <h3>Model Input Protocol (MIP v0.1)</h3>
-            <p class="muted">Connects models to UI surfaces with accessibility-first state hashes, monotonic app fences, commit gates, and Ed25519 receipts—plus a built-in MCP bridge for Claude Code, Codex, Cursor, and Antigravity.</p>
-            <pre>mip/observe -> mip/fence -> mip/act -> mip/verify -> mip/receipt</pre>
-          </div>
-        </div>
-      </div>
-    </section>
+  <h2 id="safety">Safety is in the host</h2>
+  <p>Words on a screen can try to trick a model, so a prompt is not a safety rule. Every MIP host has to enforce these four in its own code, before anything is clicked or typed.</p>
+  <dl class="rules">
+    <div><dt>Blocked apps stay blocked</dt><dd>Terminals and password managers are off limits by default, and a client cannot loosen that. <code>-32001</code></dd></div>
+    <div><dt>Some buttons need a yes</dt><dd>Send, Pay, Delete, Deploy and Publish need approval, and the host has to allow them too. <code>-32002</code></dd></div>
+    <div><dt>Secrets are not typed</dt><dd>Password, one-time code and card security fields are refused. <code>-32003</code></dd></div>
+    <div><dt>No clicking on old news</dt><dd>An action based on a screen that has since changed is refused. <code>-32004</code></dd></div>
+    <div><dt>Human has right of way</dt><dd>Touch your mouse or keyboard on a shared screen and the host yields immediately. <code>-32007</code></dd></div>
+    <div><dt>No cursor hijacking</dt><dd>In background mode, any action that needs a physical pointer fails closed until the agent isolates a virtual display. <code>-32008</code></dd></div>
+  </dl>
 
-    <section id="invariants">
-      <div class="wrap">
-        <div class="kicker">Host-Enforced Security</div>
-        <h2>Four Fail-Closed Invariants</h2>
-        <div class="grid-4" style="margin-top: 20px;">
-          <div class="card card-tight">
-            <div class="mono" style="color:var(--accent);font-size:12px;">01 / AX-FIRST</div>
-            <h3>Structured Slices</h3>
-            <p class="muted">Accessibility trees, semantic element IDs, and state hashes precede pixel capture.</p>
-          </div>
-          <div class="card card-tight">
-            <div class="mono" style="color:var(--accent);font-size:12px;">02 / FENCES (-32001, -32003)</div>
-            <h3>Monotonic Isolation</h3>
-            <p class="muted">Password managers, terminals, unallowed apps, and secure fields fail closed; clients cannot weaken locks.</p>
-          </div>
-          <div class="card card-tight">
-            <div class="mono" style="color:var(--accent);font-size:12px;">03 / COMMIT GATE (-32002)</div>
-            <h3>Irreversible Actions</h3>
-            <p class="muted">Send, Pay, Delete, Deploy, and Publish require <code>commitApproved: true</code> and host opt-in.</p>
-          </div>
-          <div class="card card-tight">
-            <div class="mono" style="color:var(--accent);font-size:12px;">04 / STALE GUARD (-32004)</div>
-            <h3>State-Hash CAS</h3>
-            <p class="muted">Every mutation verifies <code>expectedStateHash</code>, emits post-action diffs, and signs receipts.</p>
-          </div>
-        </div>
-      </div>
-    </section>
+  <h2 id="coexistence">Work while agents work</h2>
+  <p>Old computer-use agents take over your mouse and force you to sit and watch. MIP turns a computer into a shared workspace with three explicit planes:</p>
+  <ul>
+    <li><b><code>background</code> (default):</b> Semantic accessibility actions only. Zero focus stealing, zero pointer fallback.</li>
+    <li><b><code>virtual-display</code>:</b> Call <code>mip/session/isolate</code> to lease an off-screen display, stage a window there, run full pointer/keyboard workflows at full speed, and restore the window via <code>mip/session/release</code>.</li>
+    <li><b><code>shared</code> with human yield:</b> If an agent runs on your main screen, <code>mip/human/status</code> and <code>-32007</code> enforce instant human priority.</li>
+  </ul>
 
-    <section id="methods">
-      <div class="wrap">
-        <div class="kicker">Specification v0.1</div>
-        <h2>Methods &amp; Standard Error Codes</h2>
-        <div class="two-col" style="margin-top: 20px;">
-          <div class="card" style="padding:0; overflow:hidden;">
-            <table>
-              <thead><tr><th>Method</th><th>Contract</th></tr></thead>
-              <tbody>
-                <tr><td class="mono">mip/initialize</td><td>Negotiate version <code>0.1</code>, <code>schemaUri</code>, host info, capabilities.</td></tr>
-                <tr><td class="mono">mip/ping</td><td>Liveness check returning <code>{ ok, timestamp, protocolVersion }</code>.</td></tr>
-                <tr><td class="mono">mip/observe</td><td>Capture semantic UI slice, active <code>bundleId</code>, and <code>stateHash</code>.</td></tr>
-                <tr><td class="mono">mip/act</td><td>Execute gated input action with fence, stale-hash, and commit checks.</td></tr>
-                <tr><td class="mono">mip/fence/get</td><td>Read active <code>FencePolicy</code>.</td></tr>
-                <tr><td class="mono">mip/fence/set</td><td>Narrow <code>FencePolicy</code> (weakening mandatory rails fails closed with <code>-32001</code>).</td></tr>
-                <tr><td class="mono">mip/verify</td><td>Assert <code>stateHash</code>, text presence, or <code>bundleId</code>.</td></tr>
-                <tr><td class="mono">mip/receipt</td><td>Fetch audit and ROI receipts anchored to the MIP schema URI.</td></tr>
-              </tbody>
-            </table>
-          </div>
-          <div class="card" style="padding:0; overflow:hidden;">
-            <table>
-              <thead><tr><th>Code</th><th>Error</th><th>Trigger</th></tr></thead>
-              <tbody>
-                <tr><td class="err-code">-32001</td><td class="mono">MIP_FENCE_BLOCKED</td><td>Denied app, terminal emulator, fence weakening, or outside <code>allowedApps</code>.</td></tr>
-                <tr><td class="err-code">-32002</td><td class="mono">MIP_COMMIT_APPROVAL_REQUIRED</td><td>Commit boundary without <code>commitApproved: true</code> + host opt-in.</td></tr>
-                <tr><td class="err-code">-32003</td><td class="mono">MIP_SECURE_FIELD_BLOCKED</td><td>Password, OTP, keychain, or secret input target.</td></tr>
-                <tr><td class="err-code">-32004</td><td class="mono">MIP_STALE_SNAPSHOT</td><td><code>expectedStateHash</code> mismatch against live frame.</td></tr>
-                <tr><td class="err-code">-32005</td><td class="mono">MIP_QUOTA_EXCEEDED</td><td>Trial or seat quota reached (returns <code>upgradeUrl</code>).</td></tr>
-                <tr><td class="err-code">-32006</td><td class="mono">MIP_UNSUPPORTED_CAPABILITY</td><td>Requested action or observation mode not supported.</td></tr>
-              </tbody>
-            </table>
-          </div>
-        </div>
-      </div>
-    </section>
+  <h2 id="sdks">SDKs</h2>
+  <p>There is an SDK for TypeScript and one for Python. Each has a client, a server and the conformance checks, with no other dependencies.</p>
+  <div class="code"><header><div role="tablist" aria-label="Language"><button type="button" role="tab" aria-selected="true">TypeScript</button><button type="button" role="tab" aria-selected="false" tabindex="-1">Python</button></div><button type="button" class="copy">Copy</button></header><pre tabindex="0"><code>import { connectMipProcess } from "modelinputprotocol";
 
-    <section id="registry">
-      <div class="wrap">
-        <div class="kicker">Conformance Certification</div>
-        <h2>MIP-0.1 Conformant Host Registry</h2>
-        <p class="muted" style="margin-bottom: 18px;">
-          Hosts earn the <code>MIP-0.1 Conformant</code> mark by passing all 10 checks of <code>npx @modelinputprotocol/sdk conformance -- &lt;host-cmd&gt;</code>. Embed live status via <code>https://modelinputprotocol.org/badge/&lt;host-id&gt;.svg</code>.
-        </p>
-        <div class="card" style="padding:0; overflow:hidden;">
-          <table>
-            <thead>
-              <tr><th>#</th><th>Host</th><th>Role</th><th>Platform</th><th>Score</th><th>Badge Endpoint</th><th>Command</th></tr>
-            </thead>
-            <tbody>
-              <tr>
-                <td class="mono">1</td>
-                <td><strong>Banzai</strong> <span class="muted">0.1.4</span></td>
-                <td><span class="badge">Founding Reference Host</span></td>
-                <td class="mono">darwin</td>
-                <td class="mono" style="color:var(--accent);">10/10</td>
-                <td class="mono"><a href="/badge/banzai.svg">/badge/banzai.svg</a></td>
-                <td class="mono">banzai mip</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      </div>
-    </section>
+const mip = connectMipProcess("banzai", ["mip"]);
+await mip.initialize({ name: "my-agent", version: "1.0.0" });
 
-    <section id="pricing">
-      <div class="wrap">
-        <div class="kicker">Reference Host &amp; Official Certification</div>
-        <h2>Open Apache-2.0 Standard. Commercial Reference Host &amp; Registry.</h2>
-        <p class="muted" style="margin-bottom: 20px;">
-          The MIP specification, TypeScript SDK, Python SDK, and conformance runner are Apache-2.0. Unlock unlimited macOS Ghost Hands on Banzai or certify your MIP host for the official registry.
-        </p>
-        <div class="three-col">
-          <div class="card card-featured">
-            <div class="mono" style="color:var(--accent);font-size:12px;">REFERENCE HOST #1</div>
-            <h3>Banzai MIP Pro Seat</h3>
-            <div class="price">$29<span> / month</span></div>
-            <p class="muted">Unlimited macOS Ghost Hands <code>mip/act</code> calls (past the 25-action trial), Merkle AX diffs, and Ed25519 seat license.</p>
-            <button class="btn btn-primary" style="width:100%;" data-sku="banzai_pro">Checkout Pro Seat</button>
-          </div>
-          <div class="card">
-            <div class="mono" style="color:var(--accent);font-size:12px;">TEAMS &amp; GOVERNANCE</div>
-            <h3>Banzai Team Pack</h3>
-            <div class="price">$149<span> / month</span></div>
-            <p class="muted">5 Pro seats, signed org-locked <code>FencePolicy</code> bundles that agents cannot weaken, and Ed25519 receipt export.</p>
-            <button class="btn" style="width:100%;" data-sku="banzai_team">Checkout Team Pack</button>
-          </div>
-          <div class="card">
-            <div class="mono" style="color:var(--accent);font-size:12px;">VENDOR CERTIFICATION</div>
-            <h3>MIP-0.1 Certified Listing</h3>
-            <div class="price">$499<span> / year</span></div>
-            <p class="muted">Ed25519-signed <code>mip.conformance-cert/v1</code> certificate, <code>MIP-0.1 Conformant</code> trademark license, and live SVG registry badge.</p>
-            <button class="btn" style="width:100%;" data-sku="mip_cert_annual">Certify Host</button>
-          </div>
-        </div>
-        <div id="checkout-status" class="status-note"></div>
-        <div id="fulfillment-box" class="card card-featured" style="display:none; margin-top:16px;">
-          <div class="copy-row">
-            <strong>MIP Seat License Issued (Ed25519)</strong>
-            <button id="download-license-btn" class="btn btn-primary" type="button">Download mip-license.json</button>
-          </div>
-          <p class="muted" style="margin:6px 0 12px;">Activate locally with: <code id="activate-cmd">banzai mip-activate ~/Downloads/mip-license.json</code></p>
-          <pre id="license-json-box"></pre>
-        </div>
-      </div>
-    </section>
+const seen = await mip.observe({ mode: "ax", maxItems: 40 });
 
-    <section id="install">
-      <div class="wrap">
-        <div class="kicker">SDKs &amp; CI Integration</div>
-        <h2>Build or Connect a MIP Host in Minutes</h2>
-        <div class="card" style="margin-top: 20px;">
-          <div class="tabs" id="client-tabs">
-            <button class="tab active" data-client="cli">Banzai Installer</button>
-            <button class="tab" data-client="python">Python SDK</button>
-            <button class="tab" data-client="ts">TypeScript SDK</button>
-            <button class="tab" data-client="gha">GitHub Action CI</button>
-            <button class="tab" data-client="claude">Claude / Cursor / Codex</button>
-          </div>
-          <pre id="snippet-box"></pre>
-        </div>
-      </div>
-    </section>
-  </main>
+await mip.act({
+  action: "click",
+  targetId: 1,
+  targetLabel: "Save",
+  expectedStateHash: seen.stateHash ?? undefined,
+});
 
-  <footer>
-    <div class="wrap" style="display:flex; justify-content:space-between; flex-wrap:wrap; gap:12px;">
-      <span>Model Input Protocol (MIP v0.1) &middot; Apache-2.0 &middot; Founding Steward: Banzai</span>
-      <span class="mono">https://modelinputprotocol.org/schema/v0.1.json</span>
-    </div>
-  </footer>
+const check = await mip.verify({ containsText: "Saved" });
+console.log(check.passed);
 
-  <script>
-    const SNIPPETS = {
-      cli: `# Preview config edits across Claude Code, Claude Desktop, Cursor, Codex, and Antigravity\npnpm mip:install\n\n# Apply non-destructively (creates .bak backups)\npnpm mip:install --apply`,
-      python: `pip install modelinputprotocol\n\nfrom modelinputprotocol import connect_mip_process\nwith connect_mip_process(["banzai", "mip"]) as mip:\n    mip.initialize({"name": "my-agent", "version": "0.1.0"})\n    obs = mip.observe(max_items=40)\n    mip.act("click", target_id=1, target_label="Save", expected_state_hash=obs["stateHash"])`,
-      ts: `npm install modelinputprotocol\n\nimport { connectMipProcess, runMipConformance } from "modelinputprotocol";\nconst client = connectMipProcess("banzai", ["mip"], { framed: true });\nconst report = await runMipConformance(client);\nconsole.log(report.badge); // "MIP-0.1 Conformant"`,
-      gha: `# .github/workflows/mip.yml\n- uses: SayBanzai/modelinputprotocol/.github/actions/conformance@v0.1\n  with:\n    host-command: "node ./my-mip-host.mjs"`,
-      claude: `// ~/.claude.json, ~/.cursor/mcp.json, or ~/.gemini/antigravity/mcp_config.json\n{\n  "mcpServers": {\n    "banzai-mip": {\n      "command": "node",\n      "args": ["/path/to/banzai/scripts/banzai-mcp.mjs", "mip-bridge"]\n    }\n  }\n}`
-    };
-    const box = document.getElementById('snippet-box');
-    const tabs = document.querySelectorAll('#client-tabs .tab');
-    function select(key) {
-      box.textContent = SNIPPETS[key];
-      tabs.forEach((t) => t.classList.toggle('active', t.dataset.client === key));
-    }
-    tabs.forEach((t) => t.addEventListener('click', () => select(t.dataset.client)));
-    select('cli');
+await mip.close();</code></pre><pre tabindex="0" hidden><code>from modelinputprotocol import connect_mip_process
 
-    const statusEl = document.getElementById('checkout-status');
-    const fulfillBox = document.getElementById('fulfillment-box');
-    const licensePre = document.getElementById('license-json-box');
-    const activateCmd = document.getElementById('activate-cmd');
-    const downloadBtn = document.getElementById('download-license-btn');
-    let issuedLicenseJson = '';
+with connect_mip_process(["banzai", "mip"]) as mip:
+    mip.initialize({"name": "my-agent", "version": "1.0.0"})
 
-    if (window.location.hostname === 'modelinputprotocol.com') {
-      document.title = 'Model Input Protocol Commercial — Banzai Reference Host #1 & MIP-0.1 Certification';
-    }
+    seen = mip.observe(mode="ax", max_items=40)
 
-    const params = new URLSearchParams(window.location.search);
-    if (params.get('checkout') === 'success' && params.get('session_id')) {
-      const sid = params.get('session_id');
-      statusEl.textContent = 'Verifying Stripe payment and issuing Ed25519 MIP seat license...';
-      fetch(`/api/fulfill?session_id=${encodeURIComponent(sid)}`)
-        .then((r) => r.json().then((d) => ({ ok: r.ok, d })))
-        .then(({ ok, d }) => {
-          if (!ok || !d.license) {
-            statusEl.textContent = d.error || 'Fulfillment failed.';
-            return;
-          }
-          issuedLicenseJson = JSON.stringify(d.license, null, 2);
-          licensePre.textContent = issuedLicenseJson;
-          if (d.activateCommand) activateCmd.textContent = d.activateCommand;
-          fulfillBox.style.display = 'block';
-          statusEl.textContent = `Active license issued: ${d.license.payload.licenseId} (${d.license.payload.tier}, ${d.license.payload.seats} seats).`;
-          fulfillBox.scrollIntoView({ behavior: 'smooth' });
-        })
-        .catch(() => {
-          statusEl.textContent = 'Could not reach /api/fulfill endpoint.';
-        });
-    }
+    mip.act(
+        action="click",
+        target_id=1,
+        target_label="Save",
+        expected_state_hash=seen["stateHash"],
+    )
 
-    downloadBtn?.addEventListener('click', () => {
-      if (!issuedLicenseJson) return;
-      const blob = new Blob([issuedLicenseJson + '\n'], { type: 'application/json' });
-      const a = document.createElement('a');
-      a.href = URL.createObjectURL(blob);
-      a.download = 'mip-license.json';
-      a.click();
-    });
+    check = mip.verify({"containsText": "Saved"})
+    print(check["passed"])</code></pre></div>
+  <div class="note"><p><b>Coming soon to npm and PyPI.</b> Both packages will be named <code>modelinputprotocol</code>. Until then, the code is <a href="https://github.com/SayBanzai/modelinputprotocol">on GitHub</a>. The <a href="/specification">specification</a> is here now, and so is the JSON Schema: <a href="/schema/v0.1.json">https://modelinputprotocol.org/schema/v0.1.json</a></p></div>
 
-    document.querySelectorAll('[data-sku]').forEach((btn) => {
-      btn.addEventListener('click', async () => {
-        const sku = btn.dataset.sku;
-        statusEl.textContent = `Creating Stripe Checkout session for ${sku}...`;
-        try {
-          const res = await fetch('/api/checkout', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ sku }),
-          });
-          const data = await res.json();
-          if (res.ok && data.checkoutUrl) {
-            window.location.href = data.checkoutUrl;
-          } else {
-            statusEl.textContent = data.error || `Checkout unavailable (${res.status}).`;
-          }
-        } catch (err) {
-          statusEl.textContent = 'Checkout API requires Cloudflare Worker deployment (`wrangler deploy`).';
-        }
-      });
-    });
-  </script>
+  <h2 id="conformance">Conformance</h2>
+  <p>A host may call itself <b>MIP-0.1 Conformant</b> when it passes all ten core checks, and <b>MIP-0.1 Coexistence</b> when it also passes the three human-coexistence checks (human status, background no-hijack <code>-32008</code>, and virtual-display isolation + restore).</p>
+
+  <h2 id="registry">Registry</h2>
+  <p>Hosts that pass are listed here and in <a href="/registry.json">registry.json</a>.</p>
+  <div class="scroll"><table>
+    <thead><tr><th scope="col">Host</th><th scope="col">Role</th><th scope="col">System</th><th scope="col">Core</th><th scope="col">Coexistence</th></tr></thead>
+    <tbody><tr><th scope="row"><a href="https://saybanzai.com/">Banzai</a></th><td>Founding Reference Host</td><td>macOS</td><td><span class="pass">10 of 10</span></td><td><span class="pass">3 of 3</span></td></tr></tbody>
+  </table></div>
+  <p class="fine">Banzai’s checks ran on December 31, 2026 against a sandboxed test screen. The Banzai app people download today does not have MIP yet. It is coming.</p>
+
+  <h2 id="more">Learn more</h2>
+  <div class="next">
+    <a href="/specification"><b>Read the specification</b>Transport, methods and error codes</a>
+    <a href="https://saybanzai.com/"><b>Meet Banzai</b>The Mac agent MIP comes from</a>
+    <a href="https://skimpcode.com/#banzai"><b>Use it for coding</b>How Banzai works with the agents in SkimpCode</a>
+  </div>
+</main>
+<nav class="toc" aria-label="On this page"><b>On this page</b><ul><li><a href="#enable">What can MIP enable?</a></li><li><a href="#mcp">MIP and MCP</a></li><li><a href="#how">How it works</a></li><li><a href="#safety">Safety is in the host</a></li><li><a href="#sdks">SDKs</a></li><li><a href="#conformance">Conformance</a></li><li><a href="#registry">Registry</a></li><li><a href="#more">Learn more</a></li></ul></nav>
+</div>
+<footer class="foot"><div>
+  <p>MIP was created by the makers of <a href="https://saybanzai.com/">Banzai</a>. It is an independent project, and is not part of or endorsed by the Model Context Protocol project.</p>
+  <a href="/specification">Specification</a><a href="/schema/v0.1.json">JSON Schema</a><a href="/registry.json">Registry</a><a href="https://github.com/SayBanzai/modelinputprotocol">GitHub</a><a href="/commercial">Licenses and certification</a><a href="https://saybanzai.com/">Banzai</a><a href="https://skimpcode.com/">SkimpCode</a><span>Apache 2.0</span>
+</div></footer>
 </body>
 </html>

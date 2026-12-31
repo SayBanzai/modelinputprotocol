@@ -13,11 +13,16 @@ import {
   type MipClientInfo,
   type MipFencePatch,
   type MipFencePolicy,
+  type MipHumanStatusResult,
   type MipInitializeResult,
+  type MipIsolateParams,
+  type MipIsolateResult,
   type MipObserveParams,
   type MipObserveResult,
   type MipReceiptParams,
   type MipReceiptResult,
+  type MipReleaseParams,
+  type MipReleaseResult,
   type MipVerifyParams,
   type MipVerifyResult,
 } from './types.ts';
@@ -123,6 +128,18 @@ export class MipClient {
 
   receipt(params: MipReceiptParams = {}): Promise<MipReceiptResult> {
     return this.request<MipReceiptResult>('mip/receipt', params as unknown as Record<string, unknown>);
+  }
+
+  isolate(params: MipIsolateParams): Promise<MipIsolateResult> {
+    return this.request<MipIsolateResult>('mip/session/isolate', params as unknown as Record<string, unknown>);
+  }
+
+  releaseIsolation(params: MipReleaseParams = {}): Promise<MipReleaseResult> {
+    return this.request<MipReleaseResult>('mip/session/release', params as unknown as Record<string, unknown>);
+  }
+
+  humanStatus(): Promise<MipHumanStatusResult> {
+    return this.request<MipHumanStatusResult>('mip/human/status');
   }
 
   async close(): Promise<void> {

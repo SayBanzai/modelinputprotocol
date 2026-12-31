@@ -16,6 +16,8 @@
         "ocr": { "type": "boolean" },
         "pixels": { "type": "boolean" },
         "nonFocusStealing": { "type": "boolean" },
+        "virtualDisplay": { "type": "boolean" },
+        "humanYield": { "type": "boolean" },
         "fences": { "type": "boolean" },
         "commitGates": { "type": "boolean" },
         "receipts": { "type": "boolean" },
@@ -127,6 +129,8 @@
         "deltaX": { "type": "number" },
         "deltaY": { "type": "number" },
         "preferSemantic": { "type": "boolean" },
+        "noPointerFallback": { "type": "boolean" },
+        "isolation": { "type": "string", "enum": ["background", "virtual-display", "shared"] },
         "commitApproved": { "type": "boolean" },
         "expectedStateHash": { "type": "string" },
         "displayId": { "type": "integer", "minimum": 0 }
@@ -182,6 +186,42 @@
         "stateHash": { "type": ["string", "null"] },
         "failures": { "type": "array", "items": { "type": "string" } },
         "elapsedMs": { "type": "number", "minimum": 0 }
+      }
+    },
+    "IsolateRequest": {
+      "type": "object",
+      "required": ["mode"],
+      "properties": {
+        "mode": { "type": "string", "enum": ["background", "virtual-display", "shared"] },
+        "bundleId": { "type": "string" },
+        "windowTitle": { "type": "string" },
+        "width": { "type": "integer", "minimum": 320 },
+        "height": { "type": "integer", "minimum": 240 }
+      }
+    },
+    "IsolateResult": {
+      "type": "object",
+      "required": ["ok", "mode", "displayId", "leaseId", "focusStealingAllowed", "humanPriority"],
+      "properties": {
+        "ok": { "type": "boolean" },
+        "mode": { "type": "string", "enum": ["background", "virtual-display", "shared"] },
+        "displayId": { "type": ["integer", "null"] },
+        "leaseId": { "type": ["string", "null"] },
+        "stagedBundleId": { "type": "string" },
+        "focusStealingAllowed": { "type": "boolean" },
+        "humanPriority": { "type": "boolean" }
+      }
+    },
+    "HumanStatusResult": {
+      "type": "object",
+      "required": ["humanActive", "idleMs", "yielded", "isolationMode", "activeDisplayId", "leaseId"],
+      "properties": {
+        "humanActive": { "type": "boolean" },
+        "idleMs": { "type": "number", "minimum": 0 },
+        "yielded": { "type": "boolean" },
+        "isolationMode": { "type": "string", "enum": ["background", "virtual-display", "shared"] },
+        "activeDisplayId": { "type": ["integer", "null"] },
+        "leaseId": { "type": ["string", "null"] }
       }
     }
   }

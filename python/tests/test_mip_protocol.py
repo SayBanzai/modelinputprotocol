@@ -19,6 +19,7 @@ from modelinputprotocol import (  # noqa: E402
     MIP_SCHEMA_URI,
     MipProtocolError,
     connect_mip_process,
+    run_mip_coexistence_conformance,
     run_mip_conformance,
 )
 
@@ -31,6 +32,7 @@ class FixtureDriver:
     host = {{"name": "PyFixtureHost", "version": "0.1.0", "platform": sys.platform}}
     capabilities = {{
         "axTree": True, "ocr": False, "pixels": False, "nonFocusStealing": True,
+        "virtualDisplay": True, "humanYield": True,
         "fences": True, "commitGates": True, "receipts": True, "stateHash": True,
     }}
     allow_commit_actions = True
@@ -65,6 +67,15 @@ class FixtureDriver:
         }}
     def receipt(self, params):
         return {{"totalActions": self.seq}}
+    def isolate(self, params):
+        mode = params.get("mode", "background")
+        if mode == "virtual-display":
+            return {{"ok": True, "mode": mode, "displayId": 9001, "leaseId": "py_vdisp_1", "focusStealingAllowed": False, "humanPriority": True}}
+        return {{"ok": True, "mode": mode, "displayId": None, "leaseId": None, "focusStealingAllowed": mode == "shared", "humanPriority": True}}
+    def release_isolation(self, params):
+        return {{"ok": True, "releasedLeaseId": params.get("leaseId"), "restoredWindow": True, "mode": "background"}}
+    def human_status(self):
+        return {{"humanActive": False, "idleMs": 10000}}
 
 raise SystemExit(serve_mip_stdio(FixtureDriver()))
 """
@@ -87,6 +98,11 @@ class MipPythonProtocolTests(unittest.TestCase):
                 with self.assertRaises(MipProtocolError) as ctx:
                     client.set_fence({"denyTerminals": False})
                 self.assertEqual(ctx.exception.code, MIP_ERRORS["FENCE_BLOCKED"])
+
+                coexist = run_mip_coexistence_conformance(client)
+                self.assertTrue(coexist["conformant"])
+                self.assertEqual(coexist["passed"], 3)
+                self.assertEqual(coexist["badge"], "MIP-0.1 Coexistence")
 
     def test_cross_language_node_ts_cli_certifies_python_mip_server(self) -> None:
         node_bin = REPO_ROOT / "packages" / "mip" / "bin" / "mip.mjs"

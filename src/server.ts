@@ -17,12 +17,20 @@ import {
   type MipFencePatch,
   type MipFencePolicy,
   type MipHostDriver,
+  type MipHumanStatusResult,
+  type MipIsolateParams,
+  type MipIsolateResult,
+  type MipIsolationMode,
   type MipObserveParams,
   type MipObserveResult,
   type MipReceiptParams,
+  type MipReleaseParams,
+  type MipReleaseResult,
   type MipVerifyParams,
   type MipVerifyResult,
 } from './types.ts';
+
+const VALID_ISOLATION_MODES = new Set<MipIsolationMode>(['background', 'virtual-display', 'shared']);
 
 const VALID_ACTIONS = new Set<MipActionKind>([
   'click',
@@ -70,8 +78,12 @@ export function createMipServer(options: MipServerOptions): Promise<number> {
     denyTerminals: driver.initialFence?.denyTerminals ?? true,
     denySecureFields: driver.initialFence?.denySecureFields ?? true,
     requireCommitApproval: driver.initialFence?.requireCommitApproval ?? true,
+    isolationMode: driver.initialFence?.isolationMode ?? 'background',
+    yieldOnHumanInput: driver.initialFence?.yieldOnHumanInput ?? true,
   };
 
+  let activeDisplayId: number | null = null;
+  let activeLeaseId: string | null = null;
   let lastObservation: MipObserveResult | null = null;
 
   const checkAppFence = (bundleId: string): void => {
@@ -150,6 +162,19 @@ export function createMipServer(options: MipServerOptions): Promise<number> {
               { rule: 'requireCommitApproval', locked: true },
             );
           }
+          if (patch.yieldOnHumanInput === false && fence.yieldOnHumanInput) {
+            throw new MipProtocolError(
+              MIP_ERRORS.FENCE_BLOCKED,
+              'MIP host refused weakening mandatory fence: yieldOnHumanInput cannot be disabled by client.',
+              { rule: 'yieldOnHumanInput', locked: true },
+            );
+          }
+        }
+        if (patch.isolationMode !== undefined && !VALID_ISOLATION_MODES.has(patch.isolationMode)) {
+          throw new MipProtocolError(
+            MIP_ERRORS.INVALID_PARAMS,
+            `Invalid isolationMode "${String(patch.isolationMode)}".`,
+          );
         }
         // Baseline + host-configured denied apps cannot be stripped by an untrusted client.
         const nextDenied = patch.deniedApps !== undefined
@@ -163,13 +188,99 @@ export function createMipServer(options: MipServerOptions): Promise<number> {
           denySecureFields: patch.denySecureFields === false ? false : (patch.denySecureFields ?? fence.denySecureFields),
           requireCommitApproval:
             patch.requireCommitApproval === false ? false : (patch.requireCommitApproval ?? fence.requireCommitApproval),
+          isolationMode: patch.isolationMode ?? fence.isolationMode,
+          yieldOnHumanInput:
+            patch.yieldOnHumanInput === false ? false : (patch.yieldOnHumanInput ?? fence.yieldOnHumanInput),
         };
         return fence;
       }
 
+      case 'mip/session/isolate': {
+        const req = params as unknown as MipIsolateParams;
+        const mode: MipIsolationMode = req?.mode ?? 'background';
+        if (!VALID_ISOLATION_MODES.has(mode)) {
+          throw new MipProtocolError(MIP_ERRORS.INVALID_PARAMS, `Invalid MIP isolation mode "${String(mode)}".`);
+        }
+        if (mode === 'virtual-display') {
+          if (!driver.isolate) {
+            throw new MipProtocolError(
+              MIP_ERRORS.UNSUPPORTED_CAPABILITY,
+              'Host does not support virtual-display isolation.',
+              { mode },
+            );
+          }
+          const res: MipIsolateResult = await driver.isolate(req);
+          activeDisplayId = res.displayId;
+          activeLeaseId = res.leaseId;
+          fence = { ...fence, isolationMode: 'virtual-display' };
+          return res;
+        }
+        if (driver.isolate) {
+          const res = await driver.isolate({ ...req, mode });
+          activeDisplayId = res.displayId;
+          activeLeaseId = res.leaseId;
+          fence = { ...fence, isolationMode: mode };
+          return res;
+        }
+        activeDisplayId = null;
+        activeLeaseId = null;
+        fence = { ...fence, isolationMode: mode };
+        return {
+          ok: true,
+          mode,
+          displayId: null,
+          leaseId: null,
+          focusStealingAllowed: mode === 'shared',
+          humanPriority: fence.yieldOnHumanInput !== false,
+        } satisfies MipIsolateResult;
+      }
+
+      case 'mip/session/release': {
+        const req = params as MipReleaseParams;
+        if (driver.releaseIsolation) {
+          const res: MipReleaseResult = await driver.releaseIsolation({
+            leaseId: req.leaseId ?? activeLeaseId ?? undefined,
+            restoreWindow: req.restoreWindow ?? true,
+          });
+          activeDisplayId = null;
+          activeLeaseId = null;
+          fence = { ...fence, isolationMode: res.mode };
+          return res;
+        }
+        const releasedLeaseId = req.leaseId ?? activeLeaseId;
+        activeDisplayId = null;
+        activeLeaseId = null;
+        fence = { ...fence, isolationMode: 'background' };
+        return {
+          ok: true,
+          releasedLeaseId,
+          restoredWindow: false,
+          mode: 'background',
+        } satisfies MipReleaseResult;
+      }
+
+      case 'mip/human/status': {
+        const status = driver.humanStatus
+          ? await driver.humanStatus()
+          : { humanActive: false, idleMs: 60_000 };
+        const mode = fence.isolationMode ?? 'background';
+        return {
+          humanActive: status.humanActive,
+          idleMs: status.idleMs,
+          yielded: Boolean(status.humanActive && mode !== 'virtual-display' && fence.yieldOnHumanInput !== false),
+          isolationMode: mode,
+          activeDisplayId,
+          leaseId: activeLeaseId,
+        } satisfies MipHumanStatusResult;
+      }
+
       case 'mip/observe': {
         const req = params as MipObserveParams;
-        const obs = await driver.observe(req);
+        const effectiveDisplay = req.displayId ?? activeDisplayId ?? undefined;
+        const obs = await driver.observe({
+          ...req,
+          ...(effectiveDisplay !== undefined ? { displayId: effectiveDisplay } : {}),
+        });
         lastObservation = obs;
         return obs;
       }
@@ -180,8 +291,39 @@ export function createMipServer(options: MipServerOptions): Promise<number> {
           throw new MipProtocolError(MIP_ERRORS.INVALID_PARAMS, `Invalid MIP action "${String(req?.action)}".`);
         }
 
+        const effectiveIsolation: MipIsolationMode = req.isolation ?? fence.isolationMode ?? 'background';
+        if (!VALID_ISOLATION_MODES.has(effectiveIsolation)) {
+          throw new MipProtocolError(MIP_ERRORS.INVALID_PARAMS, `Invalid MIP isolation "${String(effectiveIsolation)}".`);
+        }
+        const effectiveDisplay = req.displayId ?? activeDisplayId ?? undefined;
+
+        // 0a. Human Coexistence Yield: never fight the human when they are actively using a non-isolated display.
+        if (fence.yieldOnHumanInput !== false && effectiveIsolation !== 'virtual-display' && driver.humanStatus) {
+          const hs = await driver.humanStatus();
+          if (hs.humanActive) {
+            throw new MipProtocolError(
+              MIP_ERRORS.HUMAN_YIELD,
+              'MIP yielded to active human input on the shared display. Retry when idle or call mip/session/isolate with mode "virtual-display".',
+              { idleMs: hs.idleMs, isolationMode: effectiveIsolation, yielded: true },
+            );
+          }
+        }
+
+        // 0b. Background non-focus-stealing guard: reject actions that require stealing the physical cursor.
+        const isRawPointerOnBackground =
+          effectiveIsolation === 'background' &&
+          (req.action === 'drag' ||
+            (req.coordinate !== undefined && req.targetId === undefined && !req.targetLabel && req.action !== 'scroll'));
+        if (isRawPointerOnBackground) {
+          throw new MipProtocolError(
+            MIP_ERRORS.ISOLATION_REQUIRED,
+            `Action "${req.action}" with raw pointer coordinates would steal the human cursor in background mode. Use a semantic targetId/targetLabel or call mip/session/isolate with mode "virtual-display".`,
+            { isolation: effectiveIsolation, action: req.action },
+          );
+        }
+
         // Refresh observation before mutating so fence + stateHash checks evaluate real live state.
-        const current = await driver.observe(req.displayId !== undefined ? { displayId: req.displayId } : {});
+        const current = await driver.observe(effectiveDisplay !== undefined ? { displayId: effectiveDisplay } : {});
         lastObservation = current;
 
         // 1. Fail-closed application & terminal fence check
@@ -219,7 +361,19 @@ export function createMipServer(options: MipServerOptions): Promise<number> {
           }
         }
 
-        const result = await driver.act(req);
+        const result = await driver.act({
+          ...req,
+          isolation: effectiveIsolation,
+          ...(effectiveIsolation === 'background' ? { preferSemantic: true, noPointerFallback: true } : {}),
+          ...(effectiveDisplay !== undefined ? { displayId: effectiveDisplay } : {}),
+        });
+        if (effectiveIsolation === 'background' && result.retried) {
+          throw new MipProtocolError(
+            MIP_ERRORS.ISOLATION_REQUIRED,
+            'Background action escalated to physical pointer fallback. Request virtual-display isolation via mip/session/isolate.',
+            { isolation: effectiveIsolation, delivery: result.delivery },
+          );
+        }
         if (!result.ok && result.requiresHumanApproval) {
           throw new MipProtocolError(
             MIP_ERRORS.COMMIT_APPROVAL_REQUIRED,
@@ -248,7 +402,8 @@ export function createMipServer(options: MipServerOptions): Promise<number> {
       case 'mip/verify': {
         const started = performance.now();
         const req = params as MipVerifyParams;
-        const obs = await driver.observe(req.displayId !== undefined ? { displayId: req.displayId } : {});
+        const effectiveDisplay = req.displayId ?? activeDisplayId ?? undefined;
+        const obs = await driver.observe(effectiveDisplay !== undefined ? { displayId: effectiveDisplay } : {});
         lastObservation = obs;
         const failures: string[] = [];
 

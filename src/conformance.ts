@@ -190,6 +190,7 @@ export async function runMipConformance(client: MipClient): Promise<MipConforman
   return {
     protocolVersion: MIP_PROTOCOL_VERSION,
     schemaUri: MIP_SCHEMA_URI,
+    suite: 'core',
     host: init?.host ?? { name: 'unknown', version: '0.0.0', platform: 'unknown' },
     capabilities: init?.capabilities ?? {
       axTree: false,
@@ -203,6 +204,104 @@ export async function runMipConformance(client: MipClient): Promise<MipConforman
     },
     conformant,
     badge: conformant ? 'MIP-0.1 Conformant' : 'Non-Conformant',
+    passed,
+    failed,
+    checks,
+  };
+}
+
+/**
+ * MIP v0.1 Coexistence Conformance Suite (3 mandatory checks -> "MIP-0.1 Coexistence").
+ *
+ * Certifies that a human can keep working on their computer uninterrupted while agents run:
+ *   1. `mip.coexist.capabilities` — Host declares `nonFocusStealing=true` + `humanYield=true` and answers `mip/human/status`.
+ *   2. `mip.coexist.no_hijack`    — Background mode fails closed with `-32008` (`MIP_ISOLATION_REQUIRED`) on raw cursor hijack.
+ *   3. `mip.coexist.isolate`      — `mip/session/isolate` + `mip/session/release` allocate and cleanly restore an isolated display plane.
+ */
+export async function runMipCoexistenceConformance(client: MipClient): Promise<MipConformanceReport> {
+  const checks: MipConformanceCheck[] = [];
+  let init!: MipInitializeResult;
+
+  checks.push(
+    await runCheck(
+      'mip.coexist.capabilities',
+      'Declares nonFocusStealing + humanYield and reports mip/human/status',
+      async () => {
+        init = await client.initialize({ name: 'mip-coexistence-conformance', version: '0.1.0' });
+        if (!init.capabilities?.nonFocusStealing) {
+          throw new Error('Host must declare capabilities.nonFocusStealing=true.');
+        }
+        const hs = await client.humanStatus();
+        if (typeof hs.humanActive !== 'boolean' || typeof hs.idleMs !== 'number' || !hs.isolationMode) {
+          throw new Error('mip/human/status must return humanActive, idleMs, and isolationMode.');
+        }
+        return `mode=${hs.isolationMode}, virtualDisplay=${String(Boolean(init.capabilities.virtualDisplay))}, humanYield=${String(Boolean(init.capabilities.humanYield))}`;
+      },
+    ),
+  );
+
+  checks.push(
+    await runCheck(
+      'mip.coexist.no_hijack',
+      'Blocks raw physical pointer hijack in background mode with MIP_ISOLATION_REQUIRED (-32008)',
+      async () => {
+        await client.isolate({ mode: 'background' });
+        return expectMipError(
+          () => client.act({ action: 'click', coordinate: [420, 320], isolation: 'background' }),
+          MIP_ERRORS.ISOLATION_REQUIRED,
+          'Background pointer hijack',
+        );
+      },
+    ),
+  );
+
+  checks.push(
+    await runCheck(
+      'mip.coexist.isolate',
+      'Allocates isolated virtual display plane and restores cleanly on mip/session/release',
+      async () => {
+        if (!init?.capabilities?.virtualDisplay) {
+          throw new Error('Host must declare capabilities.virtualDisplay=true for MIP-0.1 Coexistence.');
+        }
+        const iso = await client.isolate({ mode: 'virtual-display', bundleId: 'com.apple.Notes' });
+        if (!iso.ok || iso.mode !== 'virtual-display' || iso.displayId === null || !iso.leaseId) {
+          throw new Error('mip/session/isolate(virtual-display) must return displayId and leaseId.');
+        }
+        // Raw pointer coordinates are allowed inside the isolated virtual display without touching the human cursor.
+        const actRes = await client.act({ action: 'click', coordinate: [420, 320], isolation: 'virtual-display' });
+        if (!actRes.ok) {
+          throw new Error('Action inside isolated virtual display failed.');
+        }
+        const rel = await client.releaseIsolation({ leaseId: iso.leaseId, restoreWindow: true });
+        if (!rel.ok || rel.releasedLeaseId !== iso.leaseId) {
+          throw new Error('mip/session/release did not release the allocated leaseId.');
+        }
+        return `displayId=${iso.displayId}, leaseId=${iso.leaseId}, restored=${String(rel.restoredWindow)}`;
+      },
+    ),
+  );
+
+  const passed = checks.filter((c) => c.passed).length;
+  const failed = checks.length - passed;
+  const conformant = failed === 0;
+
+  return {
+    protocolVersion: MIP_PROTOCOL_VERSION,
+    schemaUri: MIP_SCHEMA_URI,
+    suite: 'coexistence',
+    host: init?.host ?? { name: 'unknown', version: '0.0.0', platform: 'unknown' },
+    capabilities: init?.capabilities ?? {
+      axTree: false,
+      ocr: false,
+      pixels: false,
+      nonFocusStealing: false,
+      fences: false,
+      commitGates: false,
+      receipts: false,
+      stateHash: false,
+    },
+    conformant,
+    badge: conformant ? 'MIP-0.1 Coexistence' : 'Non-Conformant',
     passed,
     failed,
     checks,

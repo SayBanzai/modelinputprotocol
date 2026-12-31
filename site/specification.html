@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Specification, Model Input Protocol 0.1</title>
+<meta name="description" content="The Model Input Protocol 0.1 specification: transport, methods, error codes, host requirements and conformance.">
+<link rel="canonical" href="https://modelinputprotocol.org/specification">
+<meta property="og:type" content="website"><meta property="og:site_name" content="Model Input Protocol"><meta property="og:url" content="https://modelinputprotocol.org/specification"><meta property="og:title" content="Specification, Model Input Protocol 0.1"><meta property="og:description" content="The Model Input Protocol 0.1 specification: transport, methods, error codes, host requirements and conformance.">
+<meta name="twitter:card" content="summary">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme:light)"><meta name="theme-color" content="#0c0c0d" media="(prefers-color-scheme:dark)">
+<link rel="icon" href="/mark.svg" type="image/svg+xml"><link rel="stylesheet" href="/site.css"><script src="/site.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to the text</a>
+<header class="top"><div>
+  <div class="bar"><a class="brand" href="/"><svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" fill="#d3261f"/><path d="M9.6 7.4 24.4 14.9a.9.9 0 0 1-.13 1.66l-5.9 1.9-2.5 5.9a.9.9 0 0 1-1.7-.1L8.35 8.5a.9.9 0 0 1 1.25-1.1Z" fill="#fff"/></svg><span>Model Input Protocol</span></a><span class="ver">Version 0.1, draft</span>
+    <nav aria-label="More"><a href="/schema/v0.1.json">JSON Schema</a><a href="https://github.com/SayBanzai/modelinputprotocol">GitHub</a><a href="https://saybanzai.com/">Banzai</a></nav></div>
+  <nav class="tabs" aria-label="Main"><a href="/">Documentation</a><a href="/specification" aria-current="page">Specification</a><a href="/#registry">Registry</a></nav>
+</div></header>
+<div class="page">
+<nav class="side" aria-label="Pages"><b>Get started</b><ul><li><a href="/">What is MIP?</a></li><li><a href="/#mcp">MIP and MCP</a></li><li><a href="/#how">How it works</a></li><li><a href="/#safety">Safety</a></li></ul><b>Build with MIP</b><ul><li><a href="/#sdks">SDKs</a></li><li><a href="/#conformance">Conformance</a></li><li><a href="/#registry">Registry</a></li></ul><b>Specification</b><ul><li><a href="/specification" aria-current="page">Overview</a></li><li><a href="/specification#transport">Transport</a></li><li><a href="/specification#methods">Methods</a></li><li><a href="/specification#errors">Error codes</a></li></ul><b>From the creators</b><ul><li><a href="https://saybanzai.com/">Banzai</a></li><li><a href="https://skimpcode.com/">SkimpCode</a></li></ul></nav>
+<main id="main">
+  <p class="kind">Version 0.1, draft</p>
+  <h1>Specification</h1>
+  <p class="lede">The Model Input Protocol connects models and agents to human input surfaces, meaning the pointer, keyboard, shortcuts, accessibility tree and screen state, through one two-way JSON-RPC 2.0 interface.</p>
+  <p>The exact shape of every message is in the <a href="/schema/v0.1.json">JSON Schema</a>. Its address is also the protocol’s identifier:</p>
+  <div class="code"><header><span>Schema URI</span><button type="button" class="copy">Copy</button></header><pre tabindex="0"><code>https://modelinputprotocol.org/schema/v0.1.json</code></pre></div>
+  <p>The words MUST, MUST NOT and MAY are used as in <a href="https://www.rfc-editor.org/rfc/rfc2119">RFC 2119</a>.</p>
+
+  <h2 id="requirements">Host requirements</h2>
+  <p>Every MIP 0.1 host MUST enforce these in its own code:</p>
+  <ol>
+    <li><b>Structure before pixels.</b> Accessibility trees, element IDs and state hashes come before any screen capture.</li>
+    <li><b>Fences that fail closed.</b> Denied apps, terminal emulators, apps outside the allowlist and secure fields are blocked before any input event is sent.</li>
+    <li><b>Commit gates.</b> Send, Pay, Delete, Deploy, Publish, Purchase, Transfer and Submit need <code>commitApproved: true</code> and the host’s own opt-in.</li>
+    <li><b>Verification and receipts.</b> Actions reject a stale <code>expectedStateHash</code>, return what changed, and leave a receipt.</li>
+    <li><b>Human coexistence.</b> Background mode refuses physical cursor takeover (<code>-32008</code>), shared screens yield immediately on human input (<code>-32007</code>), and hosts with <code>virtualDisplay: true</code> isolate agent windows on off-screen displays.</li>
+  </ol>
+
+  <h2 id="transport">Transport</h2>
+  <p>MIP runs over stdio, or any two-way byte stream, as JSON-RPC 2.0. There are two ways to frame a message:</p>
+  <ul>
+    <li><b>Newline-delimited JSON.</b> One JSON object, ended by <code>\n</code>.</li>
+    <li><b>Content-Length header.</b> <code>Content-Length: &lt;bytes&gt;\r\n\r\n&lt;utf8-json&gt;</code></li>
+  </ul>
+  <p>A server MUST accept both, and reply in the style of each request.</p>
+
+  <h2 id="methods">Methods</h2>
+  <p>All methods are called by the client and answered by the host.</p>
+  <div class="scroll"><table><thead><tr><th scope="col">Method</th><th scope="col">What it does</th></tr></thead><tbody>
+  <tr><td><code>mip/initialize</code></td><td>Agree on the protocol version (<code>0.1</code>) and <code>schemaUri</code>, and learn what the host is and can do.</td></tr><tr><td><code>mip/ping</code></td><td>Check that the host is alive. Returns <code>{ ok: true, timestamp }</code>.</td></tr><tr><td><code>mip/observe</code></td><td>Get a structured slice of the screen (<code>ax</code>, <code>hybrid</code> or <code>region</code>), the active app’s <code>bundleId</code>, a <code>snapshotId</code> and the <code>stateHash</code>.</td></tr><tr><td><code>mip/act</code></td><td>Do one gated action: <code>click</code>, <code>double_click</code>, <code>right_click</code>, <code>type</code>, <code>key</code>, <code>scroll</code>, <code>drag</code> or <code>focus</code>.</td></tr><tr><td><code>mip/fence/get</code></td><td>Read the <code>FencePolicy</code> in force.</td></tr><tr><td><code>mip/fence/set</code></td><td>Narrow or configure the <code>FencePolicy</code>. Hosts MAY refuse to weaken mandatory safety rails.</td></tr><tr><td><code>mip/verify</code></td><td>Check the current screen against <code>expectedStateHash</code>, <code>changedFromHash</code>, <code>containsText</code>, <code>absentText</code> or <code>bundleId</code>.</td></tr><tr><td><code>mip/receipt</code></td><td>Get the audit receipts, signed with Ed25519 if asked.</td></tr><tr><td><code>mip/session/isolate</code></td><td>Switch execution plane to <code>background</code>, <code>virtual-display</code> (off-screen display lease + window staging), or <code>shared</code>.</td></tr><tr><td><code>mip/session/release</code></td><td>Release an allocated virtual-display lease and restore any staged window to its original bounds.</td></tr><tr><td><code>mip/human/status</code></td><td>Query live human presence, idle duration, yield status, and active isolation plane.</td></tr>
+  </tbody></table></div>
+
+  <h2 id="errors">Error codes</h2>
+  <div class="scroll"><table><thead><tr><th scope="col">Code</th><th scope="col">Name and meaning</th></tr></thead><tbody>
+  <tr><td><code>-32001</code></td><td><code>MIP_FENCE_BLOCKED</code><br>The app or window is denied, outside <code>allowedApps</code>, a terminal emulator, or a client tried weakening locked fences.</td></tr><tr><td><code>-32002</code></td><td><code>MIP_COMMIT_APPROVAL_REQUIRED</code><br>The target crosses a commit boundary without <code>commitApproved: true</code> or the host’s opt-in.</td></tr><tr><td><code>-32003</code></td><td><code>MIP_SECURE_FIELD_BLOCKED</code><br>The target or text touches a password, keychain, one-time code or secret field.</td></tr><tr><td><code>-32004</code></td><td><code>MIP_STALE_SNAPSHOT</code><br><code>expectedStateHash</code> does not match the screen as it is now.</td></tr><tr><td><code>-32005</code></td><td><code>MIP_QUOTA_EXCEEDED</code><br>A rate limit, or a seat or trial limit, has been reached.</td></tr><tr><td><code>-32006</code></td><td><code>MIP_UNSUPPORTED_CAPABILITY</code><br>This host does not support that action or way of observing.</td></tr><tr><td><code>-32007</code></td><td><code>MIP_HUMAN_YIELD</code><br>Human input was detected on a shared display; the host paused and yielded control immediately.</td></tr><tr><td><code>-32008</code></td><td><code>MIP_ISOLATION_REQUIRED</code><br>The requested action would hijack the cursor in <code>background</code> mode; isolate a <code>virtual-display</code> first.</td></tr>
+  </tbody></table></div>
+
+  <h2 id="conformance">Conformance</h2>
+  <p>An implementation is <b>MIP-0.1 Conformant</b> if, and only if, it passes all ten checks of the conformance suite.</p>
+  <ol>
+    <li>Agrees on the version, schema URI and capabilities</li>
+    <li>Answers <code>mip/ping</code></li>
+    <li>Returns a structured slice, <code>bundleId</code> and <code>stateHash</code></li>
+    <li>Carries out a normal action and reports what changed</li>
+    <li>Rejects a stale <code>expectedStateHash</code></li>
+    <li>Blocks password and secure fields</li>
+    <li>Blocks an unapproved commit</li>
+    <li>Enforces denied and allowed apps</li>
+    <li>Passes true assertions and fails false ones</li>
+    <li>Returns a receipt tied to the schema URI</li>
+  </ol>
+
+  <h2 id="bridge">MCP bridge</h2>
+  <p>The SDK’s <code>startMipMcpBridge</code> offers any MIP 0.1 host as five standard MCP tools, so an existing MCP client can use it: <code>mip_observe</code>, <code>mip_act</code>, <code>mip_fence</code>, <code>mip_verify</code> and <code>mip_receipt</code>.</p>
+
+  <h2 id="planned">Planned for 0.2</h2>
+  <ul>
+    <li><code>mip/observe/subscribe</code>: be told when the screen changes</li>
+    <li><code>mip/session/lease</code>: let several agents share a computer without sharing a window</li>
+    <li><code>mip/policy/verify</code>: signed policies for organizations</li>
+  </ul>
+
+  <h2 id="license">License and name</h2>
+  <p>The specification, schema and SDKs are under Apache 2.0. “Model Input Protocol”, “MIP” and “MIP-0.1 Conformant” are names of the project. You may use them for an implementation that passes every check with its safety rails on.</p>
+</main>
+<nav class="toc" aria-label="On this page"><b>On this page</b><ul><li><a href="#requirements">Host requirements</a></li><li><a href="#transport">Transport</a></li><li><a href="#methods">Methods</a></li><li><a href="#errors">Error codes</a></li><li><a href="#conformance">Conformance</a></li><li><a href="#bridge">MCP bridge</a></li><li><a href="#planned">Planned for 0.2</a></li><li><a href="#license">License and name</a></li></ul></nav>
+</div>
+<footer class="foot"><div>
+  <p>MIP was created by the makers of <a href="https://saybanzai.com/">Banzai</a>. It is an independent project, and is not part of or endorsed by the Model Context Protocol project.</p>
+  <a href="/specification">Specification</a><a href="/schema/v0.1.json">JSON Schema</a><a href="/registry.json">Registry</a><a href="https://github.com/SayBanzai/modelinputprotocol">GitHub</a><a href="/commercial">Licenses and certification</a><a href="https://saybanzai.com/">Banzai</a><a href="https://skimpcode.com/">SkimpCode</a><span>Apache 2.0</span>
+</div></footer>
+</body>
+</html>

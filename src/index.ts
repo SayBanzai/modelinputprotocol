@@ -2,7 +2,7 @@ export * from './types.ts';
 export { attachJsonRpcReader, writeJsonRpcFrame } from './framing.ts';
 export { createMipServer, type MipServerOptions } from './server.ts';
 export { MipClient, connectMipProcess, type MipClientOptions } from './client.ts';
-export { runMipConformance, formatConformanceMarkdown } from './conformance.ts';
+export { runMipConformance, runMipCoexistenceConformance, formatConformanceMarkdown } from './conformance.ts';
 export { startMipMcpBridge, type MipMcpBridgeOptions } from './mcp-bridge.ts';
 export {
   MIP_CERT_SCHEMA,

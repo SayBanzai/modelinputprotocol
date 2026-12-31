@@ -20,6 +20,7 @@ import {
   connectMipProcess,
   formatConformanceMarkdown,
   generateConformanceKeyPair,
+  runMipCoexistenceConformance,
   runMipConformance,
   signConformanceReport,
   startMipMcpBridge,
@@ -149,10 +150,11 @@ if (sub === 'certify') {
 }
 
 if (sub === 'conformance') {
-  const { command, cmdArgs, framed, markdown } = parseSpawnArgs(argv.slice(1));
+  const { command, cmdArgs, flags, framed, markdown } = parseSpawnArgs(argv.slice(1));
+  const coexistence = flags.includes('--coexistence');
   const client = connectMipProcess(command, cmdArgs, { framed, timeoutMs: 15_000 });
   try {
-    const report = await runMipConformance(client);
+    const report = coexistence ? await runMipCoexistenceConformance(client) : await runMipConformance(client);
     if (markdown) {
       process.stdout.write(formatConformanceMarkdown(report));
     } else {
