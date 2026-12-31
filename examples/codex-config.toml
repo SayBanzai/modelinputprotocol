@@ -1,0 +1,10 @@
+# Model Input Protocol (MIP v0.1) — Codex CLI MCP Server Configuration
+# Copy into ~/.codex/config.toml (merge under existing tables if present).
+
+[mcp_servers."banzai-mip"]
+command = "npx"
+args = ["-y", "modelinputprotocol", "bridge", "--", "banzai", "mip"]
+
+[mcp_servers."mip-playwright"]
+command = "npx"
+args = ["-y", "modelinputprotocol", "bridge", "--", "npx", "-y", "modelinputprotocol", "host-web"]

@@ -20,6 +20,8 @@ export declare const MIP_ERRORS: Readonly<{
 }>;
 export type MipIsolationMode = 'background' | 'virtual-display' | 'shared';
 export type MipErrorCode = (typeof MIP_ERRORS)[keyof typeof MIP_ERRORS];
+export declare const MIP_ERROR_NAMES: Readonly<Record<number, string>>;
+export declare function getMipErrorName(code: number): string | undefined;
 export declare class MipProtocolError extends Error {
     readonly code: number;
     readonly data?: Record<string, unknown>;

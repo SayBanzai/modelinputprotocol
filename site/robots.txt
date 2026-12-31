@@ -1,0 +1,8 @@
+# Search engines and AI assistants are welcome.
+# Plain-text guide: https://modelinputprotocol.org/llms.txt
+
+User-agent: *
+Allow: /
+Disallow: /api/
+
+Sitemap: https://modelinputprotocol.org/sitemap.xml

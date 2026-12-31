@@ -1,3 +1,4 @@
+import { type MipVerifyOptions } from './attestation.ts';
 import type { MipFencePolicy } from './types.ts';
 export declare const MIP_SEAT_LICENSE_SCHEMA: "mip.seat-license/v1";
 export type MipSeatTier = 'pro' | 'max' | 'team' | 'enterprise';
@@ -26,6 +27,8 @@ export interface MipSeatVerificationResult {
     readonly digestMatch: boolean;
     readonly signatureValid: boolean;
     readonly expired: boolean;
+    readonly notYetValid?: boolean;
+    readonly keyIdMatch?: boolean;
     readonly tier?: MipSeatTier;
     readonly seats?: number;
     readonly orgId?: string;
@@ -36,6 +39,6 @@ export declare function signMipSeatLicense(input: Omit<MipSeatLicensePayload, 's
     readonly validDays?: number;
     readonly now?: Date;
 }, privateKeyPem: string): MipSeatLicense;
-export declare function verifyMipSeatLicense(license: MipSeatLicense, publicKeyPem: string, now?: Date): MipSeatVerificationResult;
+export declare function verifyMipSeatLicense(license: MipSeatLicense, publicKeyPem: string, nowOrOptions?: Date | MipVerifyOptions): MipSeatVerificationResult;
 export declare function loadMipSeatLicense(stateDir: string, env?: NodeJS.ProcessEnv): MipSeatLicense | null;
 //# sourceMappingURL=licensing.d.ts.map

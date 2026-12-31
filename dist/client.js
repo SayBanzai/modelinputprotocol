@@ -18,15 +18,28 @@ export class MipClient {
         this.timeoutMs = options.timeoutMs ?? 30_000;
         this.onClose = options.onClose;
         attachJsonRpcReader(options.input, (msg) => {
-            const id = typeof msg.id === 'number' ? msg.id : Number(msg.id);
+            if (msg.id === null || msg.id === undefined)
+                return;
+            const id = typeof msg.id === 'number'
+                ? msg.id
+                : typeof msg.id === 'string' && /^\d+$/.test(msg.id)
+                    ? Number(msg.id)
+                    : Number.NaN;
+            if (!Number.isInteger(id))
+                return;
             const entry = this.pending.get(id);
             if (!entry)
                 return;
             this.pending.delete(id);
             clearTimeout(entry.timer);
-            if (msg.error && typeof msg.error === 'object') {
+            if (msg.error && typeof msg.error === 'object' && !Array.isArray(msg.error)) {
                 const e = msg.error;
-                entry.reject(new MipProtocolError(e.code ?? MIP_ERRORS.INTERNAL_ERROR, e.message ?? 'MIP error', e.data));
+                const code = typeof e.code === 'number' && Number.isInteger(e.code) ? e.code : MIP_ERRORS.INTERNAL_ERROR;
+                const message = typeof e.message === 'string' ? e.message : 'MIP error';
+                const data = e.data && typeof e.data === 'object' && !Array.isArray(e.data)
+                    ? e.data
+                    : undefined;
+                entry.reject(new MipProtocolError(code, message, data));
             }
             else {
                 entry.resolve(msg.result);
@@ -52,7 +65,14 @@ export class MipClient {
                 reject(new Error(`MIP request "${method}" timed out after ${this.timeoutMs}ms.`));
             }, this.timeoutMs);
             this.pending.set(id, { resolve: resolve, reject, timer });
-            writeJsonRpcFrame(this.output, { jsonrpc: '2.0', id, method, params }, this.framed);
+            try {
+                writeJsonRpcFrame(this.output, { jsonrpc: '2.0', id, method, params }, this.framed);
+            }
+            catch (err) {
+                clearTimeout(timer);
+                this.pending.delete(id);
+                reject(err instanceof Error ? err : new Error(String(err)));
+            }
         });
     }
     initialize(clientInfo) {
@@ -107,6 +127,8 @@ export function connectMipProcess(command, args, opts = {}) {
         env: opts.env ?? process.env,
         stdio: ['pipe', 'pipe', 'pipe'],
     });
+    child.stderr?.resume();
+    child.stdin?.on('error', () => undefined);
     const client = new MipClient({
         input: child.stdout,
         output: child.stdin,

@@ -2,9 +2,16 @@
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "org.modelinputprotocol/mip",
   "title": "Model Input Protocol (MIP) Bridge",
-  "description": "MCP bridge and Playwright web host for Model Input Protocol (MIP v0.1) UI control and coexistence.",
-  "version": "0.1.2",
+  "description": "MCP bridge & Playwright host (mip-playwright) for MIP v0.1 UI control and human-agent coexistence.",
+  "version": "0.1.3",
   "websiteUrl": "https://modelinputprotocol.org",
+  "icons": [
+    {
+      "src": "https://modelinputprotocol.org/mark.svg",
+      "mimeType": "image/svg+xml",
+      "sizes": ["any"]
+    }
+  ],
   "repository": {
     "url": "https://github.com/SayBanzai/modelinputprotocol",
     "source": "github"
@@ -12,8 +19,10 @@
   "packages": [
     {
       "registryType": "npm",
+      "registryBaseUrl": "https://registry.npmjs.org",
       "identifier": "modelinputprotocol",
-      "version": "0.1.2",
+      "version": "0.1.3",
+      "runtimeHint": "npx",
       "transport": {
         "type": "stdio"
       },
@@ -32,11 +41,31 @@
         },
         {
           "type": "positional",
+          "value": "-y"
+        },
+        {
+          "type": "positional",
           "value": "modelinputprotocol"
         },
         {
           "type": "positional",
           "value": "host-web"
+        }
+      ],
+      "environmentVariables": [
+        {
+          "name": "MIP_WEB_URL",
+          "description": "Optional initial URL for the mip-playwright Chromium host (defaults to the built-in offline sandbox).",
+          "isRequired": false,
+          "isSecret": false,
+          "placeholder": "https://example.com"
+        },
+        {
+          "name": "MIP_ALLOW_COMMITS",
+          "description": "Set to 1 to permit commit-boundary actions when the caller explicitly passes commitApproved: true.",
+          "isRequired": false,
+          "isSecret": false,
+          "default": "0"
         }
       ]
     }
