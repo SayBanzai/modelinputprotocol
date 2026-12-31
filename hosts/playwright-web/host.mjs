@@ -697,7 +697,7 @@ async function disposeOnce() {
 const driver = {
   host: {
     name: 'MIP Playwright Web Host',
-    version: '0.1.3',
+    version: '0.1.4',
     platform: process.platform,
   },
   capabilities: {

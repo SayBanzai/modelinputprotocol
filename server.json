@@ -3,7 +3,7 @@
   "name": "org.modelinputprotocol/mip",
   "title": "Model Input Protocol (MIP) Bridge",
   "description": "MCP bridge & Playwright host (mip-playwright) for MIP v0.1 UI control and human-agent coexistence.",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "websiteUrl": "https://modelinputprotocol.org",
   "icons": [
     {
@@ -21,7 +21,7 @@
       "registryType": "npm",
       "registryBaseUrl": "https://registry.npmjs.org",
       "identifier": "modelinputprotocol",
-      "version": "0.1.3",
+      "version": "0.1.4",
       "runtimeHint": "npx",
       "transport": {
         "type": "stdio"

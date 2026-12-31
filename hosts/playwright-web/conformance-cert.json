@@ -3,14 +3,14 @@
     "schema": "mip.conformance-cert/v1",
     "issuer": "Model Input Protocol Authority",
     "keyId": "mip-auth-5949bcc042f3",
-    "issuedAt": "2026-12-31T09:34:29.498Z",
-    "expiresAt": "2027-12-31T09:34:29.498Z",
+    "issuedAt": "2026-12-31T12:11:01.919Z",
+    "expiresAt": "2027-12-31T12:11:01.919Z",
     "protocolVersion": "0.1",
     "schemaUri": "https://modelinputprotocol.org/schema/v0.1.json",
     "badge": "MIP-0.1 Conformant",
     "host": {
       "name": "MIP Playwright Web Host",
-      "version": "0.1.3",
+      "version": "0.1.4",
       "platform": "darwin"
     },
     "capabilities": {
@@ -41,7 +41,7 @@
       "mip.receipt"
     ]
   },
-  "payloadSha256": "b0200277aa3f40e0e3e2d4de53c63073319df6bf4f46b7385b30e621187f74ab",
+  "payloadSha256": "ca6b5f57a9f19efe7ccd6217000935d29044623e52b6de17b60b036df8b8b8a3",
   "algorithm": "ed25519",
-  "signatureHex": "68e8eaa672093f6274698de9dbd37bed86cf1195d9a38fa75910673075c8b3e5599fb2ac3e079ad536ca92fd6fcd403c082207df6e3281d8934bdb0ebe939e04"
+  "signatureHex": "a4a38d571891de06cf549ab0e7c2a765dcae9284ba186aa1f0f9ceb42e5df0451526c2a7b7dc0fc83519f35087ba4abd877b3bc9db5b9496488d7e7cd6aa6203"
 }
