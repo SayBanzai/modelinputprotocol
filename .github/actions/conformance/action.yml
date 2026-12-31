@@ -1,5 +1,5 @@
 name: 'MIP v0.1 Conformance Check'
-description: 'Run the official 10-check Model Input Protocol (MIP v0.1) conformance suite against a stdio MIP host.'
+description: 'Run the official 10-check Model Input Protocol (MIP v0.1) core conformance suite and optional 3-check Human-Agent Coexistence suite against a stdio MIP host.'
 branding:
   icon: 'shield'
   color: 'green'
@@ -12,18 +12,28 @@ inputs:
     description: 'Use Content-Length framing instead of NDJSON ("true" or "false")'
     required: false
     default: 'true'
-  sdk-version:
-    description: 'Version of @modelinputprotocol/sdk to execute'
+  coexistence:
+    description: 'Run both the 10-check core suite and the 3-check Human-Agent Coexistence suite ("true" or "false")'
     required: false
-    default: '0.1.0'
+    default: 'false'
+  sdk-version:
+    description: 'Pinned version of the modelinputprotocol npm package to execute (e.g. "0.1.3")'
+    required: false
+    default: '0.1.3'
 
 outputs:
   conformant:
-    description: 'Whether the host passed all 10 mandatory MIP v0.1 checks'
+    description: 'Whether all requested MIP v0.1 conformance checks passed ("true" or "false")'
     value: ${{ steps.run.outputs.conformant }}
   badge:
-    description: 'Resulting conformance badge string'
+    description: 'Resulting core conformance badge string ("MIP-0.1 Conformant" or "Non-Conformant")'
     value: ${{ steps.run.outputs.badge }}
+  coexistence-conformant:
+    description: 'Whether the 3-check MIP v0.1 Coexistence suite passed ("true", "false", or "skipped")'
+    value: ${{ steps.run.outputs.coexistence-conformant }}
+  coexistence-badge:
+    description: 'Resulting coexistence badge string ("MIP-0.1 Coexistence", "Non-Conformant", or "")'
+    value: ${{ steps.run.outputs.coexistence-badge }}
 
 runs:
   using: 'composite'
@@ -31,21 +41,192 @@ runs:
     - name: Run MIP v0.1 Conformance Suite
       id: run
       shell: bash
+      env:
+        MIP_HOST_COMMAND: ${{ inputs.host-command }}
+        MIP_FRAMED: ${{ inputs.framed }}
+        MIP_COEXISTENCE: ${{ inputs.coexistence }}
+        MIP_SDK_VERSION: ${{ inputs.sdk-version }}
       run: |
-        FRAMED_FLAG=""
-        if [ "${{ inputs.framed }}" = "true" ]; then
-          FRAMED_FLAG="--framed"
+        set -euo pipefail
+
+        if [ "$MIP_FRAMED" != "true" ] && [ "$MIP_FRAMED" != "false" ]; then
+          echo "::error::Invalid framed input '$MIP_FRAMED' (expected 'true' or 'false')." >&2
+          exit 2
         fi
+        if [ "$MIP_COEXISTENCE" != "true" ] && [ "$MIP_COEXISTENCE" != "false" ]; then
+          echo "::error::Invalid coexistence input '$MIP_COEXISTENCE' (expected 'true' or 'false')." >&2
+          exit 2
+        fi
+        if [[ ! "$MIP_SDK_VERSION" =~ ^[0-9A-Za-z._+-]+$ ]]; then
+          echo "::error::Invalid sdk-version '$MIP_SDK_VERSION'." >&2
+          exit 2
+        fi
+        if [ -z "${MIP_HOST_COMMAND//[[:space:]]/}" ]; then
+          echo "::error::host-command must not be empty." >&2
+          exit 2
+        fi
+
+        # Tokenize host-command safely into argv without eval or shell expansion.
+        HOST_ARGV=()
+        while IFS= read -r -d '' token; do
+          HOST_ARGV+=("$token")
+        done < <(
+          node -e '
+            const raw = process.argv[1] ?? "";
+            const out = [];
+            let cur = "";
+            let inToken = false;
+            let quote = "";
+            for (let i = 0; i < raw.length; i++) {
+              const ch = raw[i];
+              if (quote) {
+                if (ch === quote) {
+                  quote = "";
+                } else if (quote === "\"" && ch === "\\" && i + 1 < raw.length) {
+                  cur += raw[++i];
+                } else {
+                  cur += ch;
+                }
+                continue;
+              }
+              if (ch === "\x27" || ch === "\"") {
+                quote = ch;
+                inToken = true;
+              } else if (ch === "\\" && i + 1 < raw.length) {
+                cur += raw[++i];
+                inToken = true;
+              } else if (/\s/.test(ch)) {
+                if (inToken) {
+                  out.push(cur);
+                  cur = "";
+                  inToken = false;
+                }
+              } else {
+                cur += ch;
+                inToken = true;
+              }
+            }
+            if (quote) {
+              process.stderr.write("Unterminated quote in host-command.\n");
+              process.exit(2);
+            }
+            if (inToken) out.push(cur);
+            if (out.length === 0) {
+              process.stderr.write("Empty host-command.\n");
+              process.exit(2);
+            }
+            for (const arg of out) {
+              process.stdout.write(arg + "\0");
+            }
+          ' -- "$MIP_HOST_COMMAND"
+        )
+
+        if [ "${#HOST_ARGV[@]}" -eq 0 ]; then
+          echo "::error::Failed to parse host-command." >&2
+          exit 2
+        fi
+
+        TMP_DIR="$(mktemp -d)"
+        trap 'rm -rf "$TMP_DIR"' EXIT
+
+        COMMON_ARGS=("--markdown")
+        if [ "$MIP_FRAMED" = "true" ]; then
+          COMMON_ARGS+=("--framed")
+        fi
+
+        PKG_SPEC="modelinputprotocol@${MIP_SDK_VERSION}"
+        CORE_MD="$TMP_DIR/core.md"
+        COEXIST_MD="$TMP_DIR/coexistence.md"
+        SUMMARY_MD="$TMP_DIR/summary.md"
+
         set +e
-        npx --yes modelinputprotocol@${{ inputs.sdk-version }} conformance --markdown $FRAMED_FLAG -- ${{ inputs.host-command }} > mip-conformance.md
-        CODE=$?
+        npx --yes "$PKG_SPEC" conformance "${COMMON_ARGS[@]}" -- "${HOST_ARGV[@]}" > "$CORE_MD"
+        CORE_CODE=$?
         set -e
-        cat mip-conformance.md >> "$GITHUB_STEP_SUMMARY"
-        if [ "$CODE" -eq 0 ]; then
-          echo "conformant=true" >> "$GITHUB_OUTPUT"
-          echo "badge=MIP-0.1 Conformant" >> "$GITHUB_OUTPUT"
+
+        if [ "$CORE_CODE" -eq 0 ]; then
+          CORE_STATUS="PASS"
+          CORE_BADGE="MIP-0.1 Conformant"
         else
-          echo "conformant=false" >> "$GITHUB_OUTPUT"
-          echo "badge=Non-Conformant" >> "$GITHUB_OUTPUT"
-          exit "$CODE"
+          CORE_STATUS="FAIL"
+          CORE_BADGE="Non-Conformant"
+        fi
+
+        COEXIST_CODE=0
+        COEXIST_CONFORMANT="skipped"
+        COEXIST_BADGE=""
+        COEXIST_STATUS="SKIPPED"
+
+        if [ "$MIP_COEXISTENCE" = "true" ]; then
+          set +e
+          npx --yes "$PKG_SPEC" conformance --coexistence "${COMMON_ARGS[@]}" -- "${HOST_ARGV[@]}" > "$COEXIST_MD"
+          COEXIST_CODE=$?
+          set -e
+
+          if [ "$COEXIST_CODE" -eq 0 ]; then
+            COEXIST_CONFORMANT="true"
+            COEXIST_BADGE="MIP-0.1 Coexistence"
+            COEXIST_STATUS="PASS"
+          else
+            COEXIST_CONFORMANT="false"
+            COEXIST_BADGE="Non-Conformant"
+            COEXIST_STATUS="FAIL"
+          fi
+        fi
+
+        OVERALL_CONFORMANT="false"
+        if [ "$CORE_CODE" -eq 0 ] && [ "$COEXIST_CODE" -eq 0 ]; then
+          OVERALL_CONFORMANT="true"
+        fi
+
+        {
+          echo "## Model Input Protocol (MIP v0.1) Conformance Summary"
+          echo ""
+          echo "| Suite | Required | Status | Badge |"
+          echo "| --- | --- | --- | --- |"
+          echo "| Core Conformance | 10/10 | ${CORE_STATUS} | \`${CORE_BADGE}\` |"
+          if [ "$MIP_COEXISTENCE" = "true" ]; then
+            echo "| Human-Agent Coexistence | 3/3 | ${COEXIST_STATUS} | \`${COEXIST_BADGE}\` |"
+          else
+            echo "| Human-Agent Coexistence | 3/3 | SKIPPED | — |"
+          fi
+          echo ""
+          echo "### Core Conformance (\`mip conformance\`)"
+          echo ""
+          if [ -s "$CORE_MD" ]; then
+            cat "$CORE_MD"
+          else
+            echo "_No Markdown report emitted by core conformance run (exit code ${CORE_CODE})._"
+          fi
+          if [ "$MIP_COEXISTENCE" = "true" ]; then
+            echo ""
+            echo "### Human-Agent Coexistence (\`mip conformance --coexistence\`)"
+            echo ""
+            if [ -s "$COEXIST_MD" ]; then
+              cat "$COEXIST_MD"
+            else
+              echo "_No Markdown report emitted by coexistence conformance run (exit code ${COEXIST_CODE})._"
+            fi
+          fi
+        } > "$SUMMARY_MD"
+
+        cat "$SUMMARY_MD"
+        if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+          cat "$SUMMARY_MD" >> "$GITHUB_STEP_SUMMARY"
+        fi
+
+        if [ -n "${GITHUB_OUTPUT:-}" ]; then
+          {
+            echo "conformant=${OVERALL_CONFORMANT}"
+            echo "badge=${CORE_BADGE}"
+            echo "coexistence-conformant=${COEXIST_CONFORMANT}"
+            echo "coexistence-badge=${COEXIST_BADGE}"
+          } >> "$GITHUB_OUTPUT"
+        fi
+
+        if [ "$CORE_CODE" -ne 0 ]; then
+          exit "$CORE_CODE"
+        fi
+        if [ "$COEXIST_CODE" -ne 0 ]; then
+          exit "$COEXIST_CODE"
         fi

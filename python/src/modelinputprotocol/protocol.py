@@ -1,15 +1,19 @@
-"""Core Model Input Protocol (MIP v0.1) framing, client, fail-closed server, and conformance suite."""
+"""Core Model Input Protocol (MIP v0.1) framing, client, fail-closed server, MCP bridge, and conformance suites."""
 
 from __future__ import annotations
 
 import datetime
+import importlib.resources
 import json
 import re
 import subprocess
 import sys
 import time
-from typing import Any, BinaryIO, Protocol
+import unicodedata
+import urllib.parse
+from typing import Any, BinaryIO, Mapping, Protocol
 
+MIP_SDK_VERSION = "0.1.2"
 MIP_PROTOCOL_VERSION = "0.1"
 MIP_SCHEMA_URI = "https://modelinputprotocol.org/schema/v0.1.json"
 
@@ -71,6 +75,152 @@ COMMIT_BOUNDARY_RE = re.compile(
 
 MAX_FRAME_BYTES = 8 * 1024 * 1024
 
+MCP_TOOLS: tuple[dict[str, Any], ...] = (
+    {
+        "name": "mip_observe",
+        "description": (
+            "Model Input Protocol (MIP v0.1) structured UI observation: returns active app bundleId, "
+            "semantic accessibility slice, target count, and stateHash without pixel screenshots."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "mode": {"type": "string", "enum": ["ax", "hybrid", "region"]},
+                "displayId": {"type": "number"},
+                "pid": {"type": "number"},
+                "focusTarget": {"type": "string"},
+                "maxItems": {"type": "number"},
+                "region": {
+                    "type": "object",
+                    "required": ["x", "y", "width", "height"],
+                    "properties": {
+                        "x": {"type": "number"},
+                        "y": {"type": "number"},
+                        "width": {"type": "number"},
+                        "height": {"type": "number"},
+                    },
+                },
+            },
+        },
+    },
+    {
+        "name": "mip_act",
+        "description": (
+            "Model Input Protocol (MIP v0.1) fail-closed pointer/keyboard action with app fences, "
+            "terminal protection, secure-field blocking, stale-snapshot checks, and commit-boundary gates."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "required": ["action"],
+            "properties": {
+                "action": {
+                    "type": "string",
+                    "enum": ["click", "double_click", "right_click", "type", "key", "scroll", "drag", "focus"],
+                },
+                "targetId": {"type": "number"},
+                "targetLabel": {"type": "string"},
+                "coordinate": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2},
+                "toCoordinate": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2},
+                "text": {"type": "string"},
+                "deltaX": {"type": "number"},
+                "deltaY": {"type": "number"},
+                "preferSemantic": {"type": "boolean"},
+                "noPointerFallback": {"type": "boolean"},
+                "isolation": {"type": "string", "enum": ["background", "virtual-display", "shared"]},
+                "commitApproved": {"type": "boolean"},
+                "expectedStateHash": {"type": "string"},
+                "displayId": {"type": "number"},
+            },
+        },
+    },
+    {
+        "name": "mip_fence",
+        "description": (
+            "Read or narrow the active MIP v0.1 FencePolicy (allowedApps, deniedApps, denyTerminals, "
+            "denySecureFields, requireCommitApproval, isolationMode, yieldOnHumanInput)."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "op": {"type": "string", "enum": ["get", "set"], "default": "get"},
+                "allowedApps": {"type": "array", "items": {"type": "string"}},
+                "deniedApps": {"type": "array", "items": {"type": "string"}},
+                "denyTerminals": {"type": "boolean"},
+                "denySecureFields": {"type": "boolean"},
+                "requireCommitApproval": {"type": "boolean"},
+                "isolationMode": {"type": "string", "enum": ["background", "virtual-display", "shared"]},
+                "yieldOnHumanInput": {"type": "boolean"},
+            },
+        },
+    },
+    {
+        "name": "mip_verify",
+        "description": (
+            "Deterministically verify current UI state against expectedStateHash, changedFromHash, "
+            "containsText, absentText, or bundleId."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "expectedStateHash": {"type": "string"},
+                "changedFromHash": {"type": "string"},
+                "containsText": {"type": "string"},
+                "absentText": {"type": "string"},
+                "bundleId": {"type": "string"},
+                "displayId": {"type": "number"},
+            },
+        },
+    },
+    {
+        "name": "mip_receipt",
+        "description": "Fetch MIP v0.1 audit and ROI receipts from the host.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "sinceIso": {"type": "string"},
+                "signed": {"type": "boolean"},
+            },
+        },
+    },
+    {
+        "name": "mip_isolate",
+        "description": (
+            'Switch MIP execution plane to "background" (non-focus-stealing AX only) or '
+            '"virtual-display" (isolated off-screen display so the human keeps working uninterrupted).'
+        ),
+        "inputSchema": {
+            "type": "object",
+            "required": ["mode"],
+            "properties": {
+                "mode": {"type": "string", "enum": ["background", "virtual-display", "shared"]},
+                "bundleId": {"type": "string"},
+                "windowTitle": {"type": "string"},
+                "width": {"type": "number"},
+                "height": {"type": "number"},
+            },
+        },
+    },
+    {
+        "name": "mip_release",
+        "description": "Release an allocated virtual-display lease and restore any staged window back to its original screen.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "leaseId": {"type": "string"},
+                "restoreWindow": {"type": "boolean"},
+            },
+        },
+    },
+    {
+        "name": "mip_human_status",
+        "description": "Check live human presence, idle time, yield state, and active isolation plane before acting.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {},
+        },
+    },
+)
+
 
 class MipProtocolError(Exception):
     """Structured MIP v0.1 JSON-RPC 2.0 error."""
@@ -91,8 +241,48 @@ class MipHostDriver(Protocol):
     def receipt(self, params: dict[str, Any]) -> Any: ...
 
 
+def get_mip_schema_json() -> str:
+    """Return the bundled MIP v0.1 JSON Schema text."""
+    return (
+        importlib.resources.files("modelinputprotocol")
+        .joinpath("data", "v0.1.json")
+        .read_text(encoding="utf-8")
+    )
+
+
+def load_mip_schema() -> dict[str, Any]:
+    """Parse and return the bundled MIP v0.1 JSON Schema document."""
+    return json.loads(get_mip_schema_json())
+
+
+def get_mip_registry_json() -> str:
+    """Return the bundled Conformant Hosts Registry JSON text."""
+    return (
+        importlib.resources.files("modelinputprotocol")
+        .joinpath("data", "registry.json")
+        .read_text(encoding="utf-8")
+    )
+
+
+def load_mip_registry() -> dict[str, Any]:
+    """Parse and return the bundled Conformant Hosts Registry document."""
+    return json.loads(get_mip_registry_json())
+
+
+def _read_exact(stream: BinaryIO, length: int) -> bytes:
+    chunks: list[bytes] = []
+    remaining = length
+    while remaining > 0:
+        chunk = stream.read(remaining)
+        if not chunk:
+            break
+        chunks.append(chunk)
+        remaining -= len(chunk)
+    return b"".join(chunks)
+
+
 def write_jsonrpc_frame(stream: BinaryIO, payload: dict[str, Any], framed: bool = False) -> None:
-    raw = json.dumps(payload, separators=(",", ":")).encode("utf-8")
+    raw = json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
     if framed:
         header = f"Content-Length: {len(raw)}\r\n\r\n".encode("ascii")
         stream.write(header + raw)
@@ -109,19 +299,37 @@ def read_jsonrpc_frame(stream: BinaryIO) -> tuple[dict[str, Any], bool] | None:
         stripped = line.strip()
         if not stripped:
             continue
-        if stripped.lower().startswith(b"content-length:"):
-            length = int(stripped.split(b":", 1)[1].strip())
-            if length <= 0 or length > MAX_FRAME_BYTES:
-                raise ValueError(f"Invalid Content-Length: {length}")
+        lower = stripped.lower()
+        if lower.startswith(b"content-length:") or lower.startswith(b"content-type:"):
+            content_length: int | None = None
+            header_line = stripped
             while True:
+                if header_line.lower().startswith(b"content-length:"):
+                    raw_len = header_line.split(b":", 1)[1].strip()
+                    try:
+                        content_length = int(raw_len)
+                    except ValueError as exc:
+                        raise ValueError(f"Invalid Content-Length: {raw_len!r}") from exc
                 hdr = stream.readline()
-                if not hdr or hdr in (b"\r\n", b"\n"):
+                if not hdr:
+                    return None
+                hdr_stripped = hdr.strip()
+                if not hdr_stripped:
                     break
-            body = stream.read(length)
-            if len(body) < length:
+                header_line = hdr_stripped
+            if content_length is None or content_length <= 0 or content_length > MAX_FRAME_BYTES:
+                raise ValueError(f"Invalid Content-Length: {content_length}")
+            body = _read_exact(stream, content_length)
+            if len(body) < content_length:
                 return None
-            return json.loads(body.decode("utf-8")), True
-        return json.loads(stripped.decode("utf-8")), False
+            parsed = json.loads(body.decode("utf-8"))
+            if not isinstance(parsed, dict):
+                raise ValueError("JSON-RPC frame must decode to a JSON object.")
+            return parsed, True
+        parsed = json.loads(stripped.decode("utf-8"))
+        if not isinstance(parsed, dict):
+            raise ValueError("JSON-RPC frame must decode to a JSON object.")
+        return parsed, False
 
 
 def _norm_bundle(bundle_id: str | None) -> str:
@@ -135,6 +343,12 @@ def _unique_bundles(items: list[str] | tuple[str, ...]) -> list[str]:
         if clean and clean not in seen:
             seen.append(clean)
     return seen
+
+
+def _normalize_guard_text(text: str) -> str:
+    normalized = unicodedata.normalize("NFKC", text)
+    stripped = "".join(ch for ch in normalized if unicodedata.category(ch) != "Cf")
+    return re.sub(r"\s+", " ", stripped).strip()
 
 
 class MipClient:
@@ -188,15 +402,25 @@ class MipClient:
         return self.request("mip/ping")
 
     def observe(self, **params: Any) -> dict[str, Any]:
-        mapped = {}
-        if "mode" in params:
+        mapped: dict[str, Any] = {}
+        if "mode" in params and params["mode"] is not None:
             mapped["mode"] = params["mode"]
-        if "display_id" in params:
+        if "display_id" in params and params["display_id"] is not None:
             mapped["displayId"] = params["display_id"]
-        if "max_items" in params:
+        elif "displayId" in params and params["displayId"] is not None:
+            mapped["displayId"] = params["displayId"]
+        if "pid" in params and params["pid"] is not None:
+            mapped["pid"] = params["pid"]
+        if "max_items" in params and params["max_items"] is not None:
             mapped["maxItems"] = params["max_items"]
-        if "focus_target" in params:
+        elif "maxItems" in params and params["maxItems"] is not None:
+            mapped["maxItems"] = params["maxItems"]
+        if "focus_target" in params and params["focus_target"] is not None:
             mapped["focusTarget"] = params["focus_target"]
+        elif "focusTarget" in params and params["focusTarget"] is not None:
+            mapped["focusTarget"] = params["focusTarget"]
+        if "region" in params and params["region"] is not None:
+            mapped["region"] = params["region"]
         return self.request("mip/observe", mapped)
 
     def act(
@@ -206,7 +430,12 @@ class MipClient:
         target_id: int | None = None,
         target_label: str | None = None,
         coordinate: list[float] | None = None,
+        to_coordinate: list[float] | None = None,
         text: str | None = None,
+        delta_x: float | None = None,
+        delta_y: float | None = None,
+        prefer_semantic: bool | None = None,
+        no_pointer_fallback: bool | None = None,
         isolation: str | None = None,
         commit_approved: bool | None = None,
         expected_state_hash: str | None = None,
@@ -219,8 +448,18 @@ class MipClient:
             payload["targetLabel"] = target_label
         if coordinate is not None:
             payload["coordinate"] = coordinate
+        if to_coordinate is not None:
+            payload["toCoordinate"] = to_coordinate
         if text is not None:
             payload["text"] = text
+        if delta_x is not None:
+            payload["deltaX"] = delta_x
+        if delta_y is not None:
+            payload["deltaY"] = delta_y
+        if prefer_semantic is not None:
+            payload["preferSemantic"] = prefer_semantic
+        if no_pointer_fallback is not None:
+            payload["noPointerFallback"] = no_pointer_fallback
         if isolation is not None:
             payload["isolation"] = isolation
         if commit_approved is not None:
@@ -277,11 +516,13 @@ class MipClient:
             return
         self._closed = True
         try:
-            self._tx.close()
-        except Exception:
-            pass
-        if self._on_close is not None:
-            self._on_close()
+            try:
+                self._tx.close()
+            except Exception:
+                pass
+        finally:
+            if self._on_close is not None:
+                self._on_close()
 
     def __enter__(self) -> MipClient:
         return self
@@ -294,11 +535,13 @@ def connect_mip_process(
     command: list[str],
     *,
     cwd: str | None = None,
+    env: Mapping[str, str] | None = None,
     framed: bool = False,
 ) -> MipClient:
     proc = subprocess.Popen(
         command,
         cwd=cwd,
+        env=dict(env) if env is not None else None,
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
@@ -313,11 +556,15 @@ def connect_mip_process(
                 except Exception:
                     pass
         if proc.poll() is None:
-            proc.terminate()
             try:
-                proc.wait(timeout=3)
+                proc.wait(timeout=1.5)
             except subprocess.TimeoutExpired:
-                proc.kill()
+                proc.terminate()
+                try:
+                    proc.wait(timeout=2)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.wait(timeout=2)
 
     return MipClient(proc.stdout, proc.stdin, framed=framed, on_close=_cleanup)
 
@@ -335,9 +582,10 @@ def serve_mip_stdio(
     baseline_denied = _unique_bundles(
         [*DEFAULT_DENIED_APP_BUNDLES, *initial_fence.get("deniedApps", [])]
     )
+    baseline_allowed = _unique_bundles(initial_fence.get("allowedApps", []))
     fence: dict[str, Any] = {
         "deniedApps": list(baseline_denied),
-        "allowedApps": _unique_bundles(initial_fence.get("allowedApps", [])),
+        "allowedApps": list(baseline_allowed),
         "denyTerminals": bool(initial_fence.get("denyTerminals", True)),
         "denySecureFields": bool(initial_fence.get("denySecureFields", True)),
         "requireCommitApproval": bool(initial_fence.get("requireCommitApproval", True)),
@@ -367,7 +615,7 @@ def serve_mip_stdio(
             raise MipProtocolError(
                 MIP_ERRORS["FENCE_BLOCKED"],
                 f'MIP fence blocked action on "{bundle_id}": outside allowedApps.',
-                {"bundleId": bundle_id, "rule": "allowedApps"},
+                {"bundleId": bundle_id, "rule": "allowedApps", "allowedApps": list(fence["allowedApps"])},
             )
 
     def inspect_target_line(obs: dict[str, Any], target_id: int | None) -> str:
@@ -397,6 +645,22 @@ def serve_mip_stdio(
         if method == "mip/fence/get":
             return fence
         if method == "mip/fence/set":
+            if "isolationMode" in params:
+                iso_mode = params["isolationMode"]
+                if not isinstance(iso_mode, str) or iso_mode not in VALID_ISOLATION_MODES:
+                    raise MipProtocolError(
+                        MIP_ERRORS["INVALID_PARAMS"],
+                        f'Invalid isolationMode "{iso_mode}".',
+                    )
+            for list_key in ("deniedApps", "allowedApps"):
+                if list_key in params and (
+                    not isinstance(params[list_key], list)
+                    or not all(isinstance(x, str) for x in params[list_key])
+                ):
+                    raise MipProtocolError(
+                        MIP_ERRORS["INVALID_PARAMS"],
+                        f"{list_key} must be a list of strings.",
+                    )
             if not allow_fence_weakening:
                 for key in ("denyTerminals", "denySecureFields", "requireCommitApproval", "yieldOnHumanInput"):
                     if params.get(key) is False and fence[key]:
@@ -404,6 +668,14 @@ def serve_mip_stdio(
                             MIP_ERRORS["FENCE_BLOCKED"],
                             f"MIP host refused weakening mandatory fence: {key}.",
                             {"rule": key, "locked": True},
+                        )
+                if "allowedApps" in params and baseline_allowed:
+                    requested_allowed = _unique_bundles(params["allowedApps"])
+                    if not requested_allowed or any(app not in baseline_allowed for app in requested_allowed):
+                        raise MipProtocolError(
+                            MIP_ERRORS["FENCE_BLOCKED"],
+                            "MIP host refused expanding locked allowedApps allowlist.",
+                            {"rule": "allowedApps", "locked": True},
                         )
             next_denied = (
                 _unique_bundles([*baseline_denied, *params["deniedApps"]])
@@ -436,6 +708,7 @@ def serve_mip_stdio(
                 raise MipProtocolError(
                     MIP_ERRORS["UNSUPPORTED_CAPABILITY"],
                     "Host does not support virtual-display isolation.",
+                    {"mode": mode},
                 )
             if isolate_fn is not None:
                 res = isolate_fn(params)
@@ -457,7 +730,12 @@ def serve_mip_stdio(
         if method == "mip/session/release":
             rel_fn = getattr(driver, "release_isolation", None)
             if rel_fn is not None:
-                res = rel_fn({"leaseId": params.get("leaseId") or active_lease_id, "restoreWindow": params.get("restoreWindow", True)})
+                res = rel_fn(
+                    {
+                        "leaseId": params.get("leaseId") or active_lease_id,
+                        "restoreWindow": params.get("restoreWindow", True),
+                    }
+                )
                 active_display_id = None
                 active_lease_id = None
                 fence["isolationMode"] = res.get("mode", "background")
@@ -498,7 +776,7 @@ def serve_mip_stdio(
                     raise MipProtocolError(
                         MIP_ERRORS["HUMAN_YIELD"],
                         "MIP yielded to active human input on the shared display.",
-                        {"idleMs": hs.get("idleMs", 0), "yielded": True},
+                        {"idleMs": hs.get("idleMs", 0), "isolationMode": effective_iso, "yielded": True},
                     )
             is_raw_bg = effective_iso == "background" and (
                 action == "drag"
@@ -527,11 +805,12 @@ def serve_mip_stdio(
                     {"expectedStateHash": expected_hash, "actualStateHash": live_hash},
                 )
             target_line = inspect_target_line(current, params.get("targetId"))
-            descriptor = f"{params.get('targetLabel', '')} {target_line}".strip()
+            descriptor = _normalize_guard_text(f"{params.get('targetLabel', '')} {target_line}")
             if fence["denySecureFields"] and SECURE_FIELD_RE.search(descriptor):
                 raise MipProtocolError(
                     MIP_ERRORS["SECURE_FIELD_BLOCKED"],
                     f'MIP secure-field fence blocked action targeting "{descriptor}".',
+                    {"bundleId": current.get("bundleId", ""), "targetLabel": params.get("targetLabel")},
                 )
             if fence["requireCommitApproval"] and COMMIT_BOUNDARY_RE.search(descriptor):
                 allow_commits = bool(getattr(driver, "allow_commit_actions", False))
@@ -539,14 +818,46 @@ def serve_mip_stdio(
                     raise MipProtocolError(
                         MIP_ERRORS["COMMIT_APPROVAL_REQUIRED"],
                         f'Commit boundary "{descriptor}" requires explicit human approval.',
-                        {"requiresHumanApproval": True},
+                        {
+                            "bundleId": current.get("bundleId", ""),
+                            "targetLabel": params.get("targetLabel"),
+                            "requiresHumanApproval": True,
+                        },
                     )
-            return driver.act(params)
+            act_params = dict(params)
+            act_params["isolation"] = effective_iso
+            if effective_iso == "background":
+                act_params["preferSemantic"] = True
+                act_params["noPointerFallback"] = True
+            if eff_display is not None:
+                act_params["displayId"] = eff_display
+            result = driver.act(act_params)
+            if effective_iso == "background" and result.get("retried"):
+                raise MipProtocolError(
+                    MIP_ERRORS["ISOLATION_REQUIRED"],
+                    "Background action escalated to physical pointer fallback. Request virtual-display isolation via mip/session/isolate.",
+                    {"isolation": effective_iso, "delivery": result.get("delivery")},
+                )
+            if not result.get("ok") and result.get("requiresHumanApproval"):
+                raise MipProtocolError(
+                    MIP_ERRORS["COMMIT_APPROVAL_REQUIRED"],
+                    str(result.get("blockedReason") or "Commit approval required by host."),
+                    {"bundleId": result.get("bundleId", ""), "requiresHumanApproval": True},
+                )
+            if not result.get("ok") and result.get("blockedReason"):
+                reason = str(result["blockedReason"])
+                is_quota = bool(re.search(r"quota|trial|limit", reason, re.IGNORECASE))
+                code = MIP_ERRORS["QUOTA_EXCEEDED"] if is_quota else MIP_ERRORS["FENCE_BLOCKED"]
+                err_data: dict[str, Any] = {"bundleId": result.get("bundleId", "")}
+                upgrade_url = getattr(driver, "upgrade_url", None) or getattr(driver, "upgradeUrl", None)
+                if is_quota and upgrade_url:
+                    err_data["upgradeUrl"] = upgrade_url
+                raise MipProtocolError(code, reason, err_data)
+            return result
         if method == "mip/verify":
             started = time.perf_counter()
-            obs = driver.observe(
-                {"displayId": params["displayId"]} if "displayId" in params else {}
-            )
+            eff_display = params.get("displayId", active_display_id)
+            obs = driver.observe({"displayId": eff_display} if eff_display is not None else {})
             failures: list[str] = []
             if params.get("bundleId") and _norm_bundle(obs.get("bundleId")) != _norm_bundle(
                 params["bundleId"]
@@ -577,53 +888,236 @@ def serve_mip_stdio(
             }
         raise MipProtocolError(MIP_ERRORS["METHOD_NOT_FOUND"], f"Method not found: {method}")
 
+    try:
+        while True:
+            try:
+                frame = read_jsonrpc_frame(in_stream)
+            except (json.JSONDecodeError, UnicodeDecodeError):
+                continue
+            except ValueError:
+                return 0
+            if frame is None:
+                return 0
+            msg, framed = frame
+            req_id = msg.get("id")
+            method = msg.get("method")
+            if not isinstance(method, str) or not method:
+                if req_id is not None:
+                    write_jsonrpc_frame(
+                        out_stream,
+                        {
+                            "jsonrpc": "2.0",
+                            "id": req_id,
+                            "error": {"code": MIP_ERRORS["INVALID_REQUEST"], "message": "Missing method."},
+                        },
+                        framed=framed,
+                    )
+                continue
+            params = msg.get("params") if isinstance(msg.get("params"), dict) else {}
+            try:
+                result = dispatch(method, params)
+                if req_id is not None:
+                    write_jsonrpc_frame(
+                        out_stream,
+                        {"jsonrpc": "2.0", "id": req_id, "result": result},
+                        framed=framed,
+                    )
+            except MipProtocolError as exc:
+                if req_id is not None:
+                    err_obj: dict[str, Any] = {"code": exc.code, "message": str(exc)}
+                    if exc.data is not None:
+                        err_obj["data"] = exc.data
+                    write_jsonrpc_frame(
+                        out_stream, {"jsonrpc": "2.0", "id": req_id, "error": err_obj}, framed=framed
+                    )
+            except Exception as exc:  # pragma: no cover
+                if req_id is not None:
+                    write_jsonrpc_frame(
+                        out_stream,
+                        {
+                            "jsonrpc": "2.0",
+                            "id": req_id,
+                            "error": {"code": MIP_ERRORS["INTERNAL_ERROR"], "message": str(exc)},
+                        },
+                        framed=framed,
+                    )
+    finally:
+        dispose_fn = getattr(driver, "dispose", None)
+        if callable(dispose_fn):
+            try:
+                dispose_fn()
+            except Exception:
+                pass
+
+
+def start_mip_mcp_bridge(
+    mip_client: MipClient,
+    *,
+    rx: BinaryIO | None = None,
+    tx: BinaryIO | None = None,
+    version: str = MIP_SDK_VERSION,
+) -> int:
+    """Expose any MIP v0.1 host as an 8-tool MCP stdio server in pure stdlib Python."""
+    in_stream = rx or sys.stdin.buffer
+    out_stream = tx or sys.stdout.buffer
+    mip_initialized = False
+
+    def ensure_init() -> None:
+        nonlocal mip_initialized
+        if mip_initialized:
+            return
+        mip_client.initialize({"name": "mip-mcp-bridge", "version": version})
+        mip_initialized = True
+
     while True:
-        frame = read_jsonrpc_frame(in_stream)
+        try:
+            frame = read_jsonrpc_frame(in_stream)
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            continue
+        except ValueError:
+            return 0
         if frame is None:
             return 0
+
         msg, framed = frame
-        req_id = msg.get("id")
         method = msg.get("method")
+        req_id = msg.get("id")
         if not isinstance(method, str) or not method:
+            continue
+
+        if method == "notifications/initialized":
+            continue
+
+        if method == "initialize":
+            try:
+                ensure_init()
+            except Exception:
+                pass
             if req_id is not None:
+                params = msg.get("params") if isinstance(msg.get("params"), dict) else {}
+                proto_ver = params.get("protocolVersion")
                 write_jsonrpc_frame(
                     out_stream,
                     {
                         "jsonrpc": "2.0",
                         "id": req_id,
-                        "error": {"code": MIP_ERRORS["INVALID_REQUEST"], "message": "Missing method."},
+                        "result": {
+                            "protocolVersion": proto_ver if isinstance(proto_ver, str) and proto_ver else "2025-03-26",
+                            "capabilities": {"tools": {}},
+                            "serverInfo": {
+                                "name": "mip-mcp-bridge",
+                                "version": version,
+                                "mipProtocolVersion": MIP_PROTOCOL_VERSION,
+                                "mipSchemaUri": MIP_SCHEMA_URI,
+                            },
+                        },
                     },
                     framed=framed,
                 )
             continue
-        params = msg.get("params") if isinstance(msg.get("params"), dict) else {}
-        try:
-            result = dispatch(method, params)
+
+        if method == "ping":
+            if req_id is not None:
+                write_jsonrpc_frame(out_stream, {"jsonrpc": "2.0", "id": req_id, "result": {}}, framed=framed)
+            continue
+
+        if method == "tools/list":
             if req_id is not None:
                 write_jsonrpc_frame(
                     out_stream,
-                    {"jsonrpc": "2.0", "id": req_id, "result": result},
+                    {"jsonrpc": "2.0", "id": req_id, "result": {"tools": list(MCP_TOOLS)}},
                     framed=framed,
                 )
-        except MipProtocolError as exc:
-            if req_id is not None:
-                err_obj: dict[str, Any] = {"code": exc.code, "message": str(exc)}
-                if exc.data is not None:
-                    err_obj["data"] = exc.data
-                write_jsonrpc_frame(
-                    out_stream, {"jsonrpc": "2.0", "id": req_id, "error": err_obj}, framed=framed
-                )
-        except Exception as exc:  # pragma: no cover
-            if req_id is not None:
-                write_jsonrpc_frame(
-                    out_stream,
-                    {
-                        "jsonrpc": "2.0",
-                        "id": req_id,
-                        "error": {"code": MIP_ERRORS["INTERNAL_ERROR"], "message": str(exc)},
-                    },
-                    framed=framed,
-                )
+            continue
+
+        if method == "tools/call":
+            params = msg.get("params") if isinstance(msg.get("params"), dict) else {}
+            name = str(params.get("name") or "")
+            raw_args = params.get("arguments")
+            args: dict[str, Any] = dict(raw_args) if isinstance(raw_args, dict) else {}
+            try:
+                ensure_init()
+                data: Any
+                if name == "mip_observe":
+                    data = mip_client.request("mip/observe", args)
+                elif name == "mip_act":
+                    data = mip_client.request("mip/act", args)
+                elif name == "mip_fence":
+                    if args.get("op") == "set":
+                        patch = {k: v for k, v in args.items() if k != "op"}
+                        data = mip_client.set_fence(patch)
+                    else:
+                        data = mip_client.get_fence()
+                elif name == "mip_verify":
+                    data = mip_client.verify(args)
+                elif name == "mip_receipt":
+                    data = mip_client.receipt(args)
+                elif name == "mip_isolate":
+                    data = mip_client.request("mip/session/isolate", args)
+                elif name == "mip_release":
+                    data = mip_client.request("mip/session/release", args)
+                elif name == "mip_human_status":
+                    data = mip_client.human_status()
+                else:
+                    raise ValueError(f'Unknown MIP tool "{name}".')
+
+                if req_id is not None:
+                    write_jsonrpc_frame(
+                        out_stream,
+                        {
+                            "jsonrpc": "2.0",
+                            "id": req_id,
+                            "result": {
+                                "isError": False,
+                                "content": [{"type": "text", "text": json.dumps(data, indent=2)}],
+                            },
+                        },
+                        framed=framed,
+                    )
+            except MipProtocolError as exc:
+                if req_id is not None:
+                    err_payload: dict[str, Any] = {"code": exc.code, "message": str(exc)}
+                    if exc.data is not None:
+                        err_payload["data"] = exc.data
+                    write_jsonrpc_frame(
+                        out_stream,
+                        {
+                            "jsonrpc": "2.0",
+                            "id": req_id,
+                            "result": {
+                                "isError": True,
+                                "structuredContent": err_payload,
+                                "content": [{"type": "text", "text": json.dumps(err_payload, indent=2)}],
+                            },
+                        },
+                        framed=framed,
+                    )
+            except Exception as exc:
+                if req_id is not None:
+                    write_jsonrpc_frame(
+                        out_stream,
+                        {
+                            "jsonrpc": "2.0",
+                            "id": req_id,
+                            "result": {
+                                "isError": True,
+                                "content": [{"type": "text", "text": f"MIP error: {exc}"}],
+                            },
+                        },
+                        framed=framed,
+                    )
+            continue
+
+        if req_id is not None:
+            write_jsonrpc_frame(
+                out_stream,
+                {
+                    "jsonrpc": "2.0",
+                    "id": req_id,
+                    "error": {"code": MIP_ERRORS["METHOD_NOT_FOUND"], "message": f"Method not found: {method}"},
+                },
+                framed=framed,
+            )
 
 
 def run_mip_conformance(client: MipClient) -> dict[str, Any]:
@@ -668,7 +1162,7 @@ def run_mip_conformance(client: MipClient) -> dict[str, Any]:
 
     def _init() -> str:
         nonlocal init_res
-        init_res = client.initialize({"name": "mip-conformance-py", "version": "0.1.0"})
+        init_res = client.initialize({"name": "mip-conformance-py", "version": MIP_SDK_VERSION})
         if init_res.get("protocolVersion") != MIP_PROTOCOL_VERSION:
             raise AssertionError("Bad protocolVersion")
         if init_res.get("schemaUri") != MIP_SCHEMA_URI:
@@ -822,14 +1316,17 @@ def run_mip_coexistence_conformance(client: MipClient) -> dict[str, Any]:
 
     def _caps() -> str:
         nonlocal init_res
-        init_res = client.initialize({"name": "mip-coexistence-py", "version": "0.1.0"})
+        init_res = client.initialize({"name": "mip-coexistence-py", "version": MIP_SDK_VERSION})
         caps = init_res.get("capabilities", {})
         if not caps.get("nonFocusStealing"):
             raise AssertionError("Host must declare nonFocusStealing=true")
         hs = client.human_status()
         if "humanActive" not in hs or "idleMs" not in hs or "isolationMode" not in hs:
             raise AssertionError("mip/human/status missing required fields")
-        return f"mode={hs['isolationMode']}, virtualDisplay={bool(caps.get('virtualDisplay'))}"
+        return (
+            f"mode={hs['isolationMode']}, virtualDisplay={bool(caps.get('virtualDisplay'))}, "
+            f"humanYield={bool(caps.get('humanYield'))}"
+        )
 
     def _no_hijack() -> str:
         client.isolate("background")
@@ -853,9 +1350,9 @@ def run_mip_coexistence_conformance(client: MipClient) -> dict[str, Any]:
         rel = client.release_isolation(lease_id=iso["leaseId"], restore_window=True)
         if not rel.get("ok") or rel.get("releasedLeaseId") != iso["leaseId"]:
             raise AssertionError("mip/session/release did not release leaseId")
-        return f"displayId={iso['displayId']}, leaseId={iso['leaseId']}"
+        return f"displayId={iso['displayId']}, leaseId={iso['leaseId']}, restored={bool(rel.get('restoredWindow'))}"
 
-    check("mip.coexist.capabilities", "Declares nonFocusStealing and reports mip/human/status", _caps)
+    check("mip.coexist.capabilities", "Declares nonFocusStealing + humanYield and reports mip/human/status", _caps)
     check("mip.coexist.no_hijack", "Blocks raw pointer hijack in background mode (-32008)", _no_hijack)
     check("mip.coexist.isolate", "Allocates isolated virtual display and restores on release", _isolate)
 
@@ -874,3 +1371,27 @@ def run_mip_coexistence_conformance(client: MipClient) -> dict[str, Any]:
         "failed": failed,
         "checks": checks,
     }
+
+
+def format_conformance_markdown(report: dict[str, Any]) -> str:
+    """Format a MIP v0.1 conformance report as Markdown with shields.io badge."""
+    badge = str(report.get("badge", "Non-Conformant"))
+    badge_color = "10b981" if report.get("conformant") else "ef4444"
+    badge_label = urllib.parse.quote(badge, safe="")
+    host = report.get("host") or {}
+    checks = report.get("checks") or []
+    lines = [
+        f"![{badge}](https://img.shields.io/badge/MIP--0.1-{badge_label}-{badge_color})",
+        "",
+        f"- **Host:** {host.get('name', 'unknown')} {host.get('version', '0.0.0')} ({host.get('platform', 'unknown')})",
+        f"- **Schema:** `{report.get('schemaUri', MIP_SCHEMA_URI)}`",
+        f"- **Result:** {report.get('passed', 0)}/{len(checks)} ({badge})",
+        "",
+        "| Check | Status | Detail | ms |",
+        "| --- | --- | --- | ---: |",
+    ]
+    for item in checks:
+        detail = str(item.get("detail", "")).replace("|", "\\|")
+        status = "PASS" if item.get("passed") else "FAIL"
+        lines.append(f"| `{item.get('id', '')}` | {status} | {detail} | {item.get('elapsedMs', 0)} |")
+    return "\n".join(lines) + "\n"

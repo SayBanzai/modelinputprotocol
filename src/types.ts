@@ -25,6 +25,25 @@ export type MipIsolationMode = 'background' | 'virtual-display' | 'shared';
 
 export type MipErrorCode = (typeof MIP_ERRORS)[keyof typeof MIP_ERRORS];
 
+export const MIP_ERROR_NAMES: Readonly<Record<number, string>> = Object.freeze({
+  [MIP_ERRORS.INVALID_REQUEST]: 'INVALID_REQUEST',
+  [MIP_ERRORS.METHOD_NOT_FOUND]: 'METHOD_NOT_FOUND',
+  [MIP_ERRORS.INVALID_PARAMS]: 'INVALID_PARAMS',
+  [MIP_ERRORS.INTERNAL_ERROR]: 'INTERNAL_ERROR',
+  [MIP_ERRORS.FENCE_BLOCKED]: 'MIP_FENCE_BLOCKED',
+  [MIP_ERRORS.COMMIT_APPROVAL_REQUIRED]: 'MIP_COMMIT_APPROVAL_REQUIRED',
+  [MIP_ERRORS.SECURE_FIELD_BLOCKED]: 'MIP_SECURE_FIELD_BLOCKED',
+  [MIP_ERRORS.STALE_SNAPSHOT]: 'MIP_STALE_SNAPSHOT',
+  [MIP_ERRORS.QUOTA_EXCEEDED]: 'MIP_QUOTA_EXCEEDED',
+  [MIP_ERRORS.UNSUPPORTED_CAPABILITY]: 'MIP_UNSUPPORTED_CAPABILITY',
+  [MIP_ERRORS.HUMAN_YIELD]: 'MIP_HUMAN_YIELD',
+  [MIP_ERRORS.ISOLATION_REQUIRED]: 'MIP_ISOLATION_REQUIRED',
+});
+
+export function getMipErrorName(code: number): string | undefined {
+  return MIP_ERROR_NAMES[code];
+}
+
 export class MipProtocolError extends Error {
   readonly code: number;
   readonly data?: Record<string, unknown>;
@@ -295,7 +314,7 @@ export const DEFAULT_DENIED_APP_BUNDLES: readonly string[] = Object.freeze([
 ]);
 
 export const SECURE_FIELD_RE =
-  /\b(?:password|passphrase|passcode|pin code|otp|2fa|two[- ]factor|secret key|api key|private key|seed phrase|recovery phrase|cvv|cvc|ssn|social security|securetextfield|axsecuretextfield)\b/i;
+  /\b(?:password|pass\s+word|passphrase|passcode|pin\s+code|enter\s+pin|otp|one[- ]time[- ](?:code|password|passcode)|2fa|two[- ]factor|mfa|totp|secret\s+key|api\s+key|private\s+key|seed\s+phrase|recovery\s+phrase|security\s+code|verification\s+code|cvv|cvc|ssn|social\s+security|secure\s+text\s+field|ax\s+secure\s+text\s+field|securetextfield|axsecuretextfield)\b/i;
 
 export const COMMIT_BOUNDARY_RE =
-  /\b(?:send|pay(?:\s+now)?|purchase|buy\s+now|checkout|place\s+order|transfer|wire|delete|remove\s+permanently|destroy|drop\s+table|deploy|publish|merge\s+pull\s+request|force\s+push|submit\s+payment|confirm\s+payment|authorize)\b/i;
+  /\b(?:send|pay(?:\s+now)?|paynow|purchase|buy\s+now|buynow|check\s*out|place\s+order|placeorder|transfer|wire|delete|remove\s+permanently|destroy|drop\s+table|droptable|deploy|publish|merge\s+pull\s+request|force\s+push|forcepush|submit\s+(?:payment|order)|confirm\s+(?:payment|order)|authorize|authorise)\b/i;

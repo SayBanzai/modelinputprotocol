@@ -1,0 +1,19 @@
+# Model Input Protocol (MIP)
+
+> MIP is an open protocol for connecting AI agents to the screen, mouse and keyboard of a computer. MCP gives a model tools. MIP gives it hands, for the apps that only have a screen.
+
+- Created by: Gentian Mevlani, the maker of Banzai (https://saybanzai.com/)
+- Version: 0.1, draft
+- License: Apache 2.0
+- SDKs: `modelinputprotocol` on npm (TypeScript) and PyPI (Python)
+- Source: https://github.com/SayBanzai/modelinputprotocol
+- Not part of or endorsed by the Model Context Protocol project. Not the same as Opper's Model Interaction Protocol, which shares the initials.
+- The Banzai app people download today does not have MIP yet. It is coming.
+
+## Pages
+
+- [What is MIP?](https://modelinputprotocol.org/): What it does, how it works with MCP, safety, SDKs and the registry of hosts
+- [Specification](https://modelinputprotocol.org/specification): Transport, methods, error codes, host requirements and conformance
+- [JSON Schema](https://modelinputprotocol.org/schema/v0.1.json): Every message in version 0.1
+- [Registry](https://modelinputprotocol.org/registry.json): Hosts that passed the conformance checks
+- [Licenses and certification](https://modelinputprotocol.com/commercial): Paid seats for Banzai's host, and certification

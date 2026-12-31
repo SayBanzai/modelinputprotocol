@@ -41,7 +41,7 @@
       "id": "mip-playwright",
       "name": "MIP Playwright Web Host",
       "role": "Cross-Platform Browser Host",
-      "version": "0.1.2",
+      "version": "0.1.3",
       "platforms": ["darwin", "linux", "win32"],
       "badge": "MIP-0.1 Conformant",
       "conformanceScore": "10/10",
@@ -63,7 +63,36 @@
         "merkleDiff": false
       },
       "homepage": "https://github.com/SayBanzai/modelinputprotocol/tree/main/hosts/playwright-web",
-      "notes": "Standalone cross-platform Chromium/Playwright DOM accessibility MIP v0.1 host with isolated BrowserContext coexistence and SHA-256 DOM stateHash."
+      "notes": "Standalone cross-platform Chromium/Playwright DOM accessibility MIP v0.1 host with isolated BrowserContext coexistence, password/OTP/CVV coordinate fences, URL safety, and SHA-256 DOM stateHash."
+    },
+    {
+      "rank": 3,
+      "id": "mip-cdp",
+      "name": "MIP CDP Web Host",
+      "role": "Zero-Dependency Browser Host",
+      "version": "0.1.3",
+      "platforms": ["darwin", "linux", "win32"],
+      "badge": "MIP-0.1 Conformant",
+      "conformanceScore": "10/10",
+      "coexistenceBadge": "MIP-0.1 Coexistence",
+      "coexistenceScore": "3/3",
+      "nativeCommand": ["npx", "modelinputprotocol", "host-cdp"],
+      "mcpBridgeCommand": ["npx", "modelinputprotocol", "bridge", "--", "npx", "modelinputprotocol", "host-cdp"],
+      "capabilities": {
+        "axTree": true,
+        "ocr": false,
+        "pixels": false,
+        "nonFocusStealing": true,
+        "virtualDisplay": true,
+        "humanYield": true,
+        "fences": true,
+        "commitGates": true,
+        "receipts": true,
+        "stateHash": true,
+        "merkleDiff": false
+      },
+      "homepage": "https://github.com/SayBanzai/modelinputprotocol/tree/main/hosts/cdp-web",
+      "notes": "Zero-dependency Chrome DevTools Protocol MIP v0.1 host over Node 20+ native WebSocket/HTTP CDP with Accessibility.getFullAXTree, Target.createBrowserContext coexistence, and SHA-256 DOM/AX stateHash."
     }
   ]
 }

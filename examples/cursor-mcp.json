@@ -1,0 +1,28 @@
+{
+  "mcpServers": {
+    "banzai-mip": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "modelinputprotocol",
+        "bridge",
+        "--",
+        "banzai",
+        "mip"
+      ]
+    },
+    "mip-playwright": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "modelinputprotocol",
+        "bridge",
+        "--",
+        "npx",
+        "-y",
+        "modelinputprotocol",
+        "host-web"
+      ]
+    }
+  }
+}

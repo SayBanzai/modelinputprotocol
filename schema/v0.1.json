@@ -8,6 +8,53 @@
       "type": "string",
       "const": "0.1"
     },
+    "IsolationMode": {
+      "type": "string",
+      "enum": ["background", "virtual-display", "shared"]
+    },
+    "MethodName": {
+      "type": "string",
+      "enum": [
+        "mip/initialize",
+        "mip/ping",
+        "mip/observe",
+        "mip/act",
+        "mip/fence/get",
+        "mip/fence/set",
+        "mip/verify",
+        "mip/receipt",
+        "mip/session/isolate",
+        "mip/session/release",
+        "mip/human/status"
+      ]
+    },
+    "ErrorCode": {
+      "type": "integer",
+      "enum": [
+        -32600,
+        -32601,
+        -32602,
+        -32603,
+        -32001,
+        -32002,
+        -32003,
+        -32004,
+        -32005,
+        -32006,
+        -32007,
+        -32008
+      ],
+      "description": "JSON-RPC 2.0 (-32600..-32603) and MIP v0.1 (-32001 FENCE_BLOCKED, -32002 COMMIT_APPROVAL_REQUIRED, -32003 SECURE_FIELD_BLOCKED, -32004 STALE_SNAPSHOT, -32005 QUOTA_EXCEEDED, -32006 UNSUPPORTED_CAPABILITY, -32007 HUMAN_YIELD, -32008 ISOLATION_REQUIRED) error codes."
+    },
+    "ErrorObject": {
+      "type": "object",
+      "required": ["code", "message"],
+      "properties": {
+        "code": { "$ref": "#/$defs/ErrorCode" },
+        "message": { "type": "string" },
+        "data": { "type": "object", "additionalProperties": true }
+      }
+    },
     "Capabilities": {
       "type": "object",
       "required": ["axTree", "ocr", "pixels", "nonFocusStealing", "fences", "commitGates", "receipts", "stateHash"],
@@ -56,6 +103,20 @@
           }
         },
         "capabilities": { "$ref": "#/$defs/Capabilities" }
+      }
+    },
+    "PingRequest": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+    },
+    "PingResult": {
+      "type": "object",
+      "required": ["ok", "timestamp", "protocolVersion"],
+      "properties": {
+        "ok": { "type": "boolean" },
+        "timestamp": { "type": "string", "format": "date-time" },
+        "protocolVersion": { "$ref": "#/$defs/ProtocolVersion" }
       }
     },
     "Region": {
@@ -130,7 +191,7 @@
         "deltaY": { "type": "number" },
         "preferSemantic": { "type": "boolean" },
         "noPointerFallback": { "type": "boolean" },
-        "isolation": { "type": "string", "enum": ["background", "virtual-display", "shared"] },
+        "isolation": { "$ref": "#/$defs/IsolationMode" },
         "commitApproved": { "type": "boolean" },
         "expectedStateHash": { "type": "string" },
         "displayId": { "type": "integer", "minimum": 0 }
@@ -163,7 +224,21 @@
         "allowedApps": { "type": "array", "items": { "type": "string" } },
         "denyTerminals": { "type": "boolean" },
         "denySecureFields": { "type": "boolean" },
-        "requireCommitApproval": { "type": "boolean" }
+        "requireCommitApproval": { "type": "boolean" },
+        "isolationMode": { "$ref": "#/$defs/IsolationMode" },
+        "yieldOnHumanInput": { "type": "boolean" }
+      }
+    },
+    "FencePatch": {
+      "type": "object",
+      "properties": {
+        "deniedApps": { "type": "array", "items": { "type": "string" } },
+        "allowedApps": { "type": "array", "items": { "type": "string" } },
+        "denyTerminals": { "type": "boolean" },
+        "denySecureFields": { "type": "boolean" },
+        "requireCommitApproval": { "type": "boolean" },
+        "isolationMode": { "$ref": "#/$defs/IsolationMode" },
+        "yieldOnHumanInput": { "type": "boolean" }
       }
     },
     "VerifyRequest": {
@@ -188,11 +263,27 @@
         "elapsedMs": { "type": "number", "minimum": 0 }
       }
     },
+    "ReceiptRequest": {
+      "type": "object",
+      "properties": {
+        "sinceIso": { "type": "string", "format": "date-time" },
+        "signed": { "type": "boolean" }
+      }
+    },
+    "ReceiptResult": {
+      "type": "object",
+      "required": ["host", "schemaUri", "ledger"],
+      "properties": {
+        "host": { "type": "string" },
+        "schemaUri": { "type": "string", "const": "https://modelinputprotocol.org/schema/v0.1.json" },
+        "ledger": {}
+      }
+    },
     "IsolateRequest": {
       "type": "object",
       "required": ["mode"],
       "properties": {
-        "mode": { "type": "string", "enum": ["background", "virtual-display", "shared"] },
+        "mode": { "$ref": "#/$defs/IsolationMode" },
         "bundleId": { "type": "string" },
         "windowTitle": { "type": "string" },
         "width": { "type": "integer", "minimum": 320 },
@@ -204,13 +295,35 @@
       "required": ["ok", "mode", "displayId", "leaseId", "focusStealingAllowed", "humanPriority"],
       "properties": {
         "ok": { "type": "boolean" },
-        "mode": { "type": "string", "enum": ["background", "virtual-display", "shared"] },
+        "mode": { "$ref": "#/$defs/IsolationMode" },
         "displayId": { "type": ["integer", "null"] },
         "leaseId": { "type": ["string", "null"] },
         "stagedBundleId": { "type": "string" },
         "focusStealingAllowed": { "type": "boolean" },
         "humanPriority": { "type": "boolean" }
       }
+    },
+    "ReleaseRequest": {
+      "type": "object",
+      "properties": {
+        "leaseId": { "type": "string" },
+        "restoreWindow": { "type": "boolean", "default": true }
+      }
+    },
+    "ReleaseResult": {
+      "type": "object",
+      "required": ["ok", "releasedLeaseId", "restoredWindow", "mode"],
+      "properties": {
+        "ok": { "type": "boolean" },
+        "releasedLeaseId": { "type": ["string", "null"] },
+        "restoredWindow": { "type": "boolean" },
+        "mode": { "$ref": "#/$defs/IsolationMode" }
+      }
+    },
+    "HumanStatusRequest": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
     },
     "HumanStatusResult": {
       "type": "object",
@@ -219,7 +332,7 @@
         "humanActive": { "type": "boolean" },
         "idleMs": { "type": "number", "minimum": 0 },
         "yielded": { "type": "boolean" },
-        "isolationMode": { "type": "string", "enum": ["background", "virtual-display", "shared"] },
+        "isolationMode": { "$ref": "#/$defs/IsolationMode" },
         "activeDisplayId": { "type": ["integer", "null"] },
         "leaseId": { "type": ["string", "null"] }
       }

@@ -10,7 +10,8 @@
  *   mip verify-cert <cert.json> --pubkey <pub.pem>
  *   mip keygen [--out <dir>] [--prefix <id>]
  *   mip bridge [--framed] -- <host-command> [args...]
- *   mip host-web [--url <url>] [--cdp <ws>] [--headed] [--allow-commits]
+ *   mip host-web [--url <url>] [--cdp <url>] [--headed] [--allow-commits] [--allow-unsafe-urls]
+ *   mip host-cdp [--url <url>] [--cdp <url>] [--headed] [--allow-commits] [--allow-unsafe-urls]
  *   mip schema
  *   mip registry
  */
@@ -19,7 +20,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  connectMipProcess,
+  MipClient,
   formatConformanceMarkdown,
   generateConformanceKeyPair,
   runMipCoexistenceConformance,
@@ -40,14 +41,15 @@ function printHelp() {
       'Schema: https://modelinputprotocol.org/schema/v0.1.json',
       '',
       'Usage:',
-      '  mip conformance [--markdown] [--framed] -- <cmd> [args...]               Certify a MIP v0.1 host over stdio',
-      '  mip certify --key <priv.pem> --issuer <name> [--key-id <id>] -- <cmd>    Run conformance and emit Ed25519 certificate',
-      '  mip verify-cert <cert.json> --pubkey <pub.pem>                           Verify an Ed25519 conformance certificate offline',
-      '  mip keygen [--out <dir>] [--prefix <name>]                               Generate an Ed25519 certification authority keypair',
-      '  mip bridge [--framed] -- <cmd> [args...]                                 Bridge any MIP v0.1 host as an MCP server',
-      '  mip host-web [--url <url>] [--cdp <url>] [--headed] [--allow-commits]    Run Playwright Chromium MIP v0.1 web host',
-      '  mip schema                                                               Print JSON Schema v0.1',
-      '  mip registry                                                             Print Conformant Hosts Registry JSON',
+      '  mip conformance [--coexistence] [--markdown] [--framed] -- <cmd> [args...] Certify a MIP v0.1 host over stdio',
+      '  mip certify --key <priv.pem> --issuer <name> [--key-id <id>] -- <cmd>      Run conformance and emit Ed25519 certificate',
+      '  mip verify-cert <cert.json> --pubkey <pub.pem>                             Verify an Ed25519 conformance certificate offline',
+      '  mip keygen [--out <dir>] [--prefix <name>]                                 Generate an Ed25519 certification authority keypair',
+      '  mip bridge [--framed] -- <cmd> [args...]                                   Bridge any MIP v0.1 host as an MCP server',
+      '  mip host-web [--url <url>] [--cdp <url>] [--headed] [--allow-commits]      Run Playwright Chromium MIP v0.1 web host',
+      '  mip host-cdp [--url <url>] [--cdp <url>] [--headed] [--allow-commits]      Run zero-dependency CDP Chromium MIP v0.1 host',
+      '  mip schema                                                                 Print JSON Schema v0.1',
+      '  mip registry                                                               Print Conformant Hosts Registry JSON',
       '',
     ].join('\n'),
   );
@@ -125,6 +127,51 @@ if (sub === 'verify-cert') {
   process.exit(result.valid ? 0 : 1);
 }
 
+function connectCliHost(command, args, opts = {}) {
+  const child = spawn(command, args, {
+    stdio: ['pipe', 'pipe', 'pipe'],
+  });
+  const exited = new Promise((resolveExit) => {
+    child.once('exit', () => resolveExit(true));
+    child.once('error', () => resolveExit(true));
+  });
+  const client = new MipClient({
+    input: child.stdout,
+    output: child.stdin,
+    framed: opts.framed,
+    timeoutMs: opts.timeoutMs,
+    onClose: async () => {
+      if (child.exitCode === null && !child.killed) {
+        child.kill('SIGTERM');
+      }
+      let timer;
+      try {
+        await Promise.race([
+          exited,
+          new Promise((_resolve, reject) => {
+            timer = setTimeout(() => reject(new Error('host exit timeout')), 3_500);
+            timer.unref?.();
+          }),
+        ]);
+      } catch {
+        if (child.exitCode === null) {
+          try {
+            child.kill('SIGKILL');
+          } catch {
+            // already exited
+          }
+        }
+      } finally {
+        if (timer) clearTimeout(timer);
+      }
+    },
+  });
+  child.on('error', () => {
+    void client.close();
+  });
+  return client;
+}
+
 if (sub === 'certify') {
   const { command, cmdArgs, flags, framed } = parseSpawnArgs(argv.slice(1));
   const keyPath = flagValue(flags, '--key');
@@ -137,25 +184,29 @@ if (sub === 'certify') {
     process.exit(2);
   }
   const privateKeyPem = readFileSync(resolve(keyPath), 'utf8');
-  const client = connectMipProcess(command, cmdArgs, { framed, timeoutMs: 15_000 });
+  const client = connectCliHost(command, cmdArgs, { framed, timeoutMs: 15_000 });
+  let exitCode = 1;
   try {
     const report = await runMipConformance(client);
     if (!report.conformant) {
       process.stderr.write(`Host failed conformance (${report.passed}/${report.checks.length}); refusing to sign.\n`);
-      process.exit(1);
+      exitCode = 1;
+    } else {
+      const cert = signConformanceReport(report, { issuer, keyId, privateKeyPem, validDays });
+      process.stdout.write(`${JSON.stringify(cert, null, 2)}\n`);
+      exitCode = 0;
     }
-    const cert = signConformanceReport(report, { issuer, keyId, privateKeyPem, validDays });
-    process.stdout.write(`${JSON.stringify(cert, null, 2)}\n`);
-    process.exit(0);
   } finally {
     await client.close();
   }
+  process.exit(exitCode);
 }
 
 if (sub === 'conformance') {
   const { command, cmdArgs, flags, framed, markdown } = parseSpawnArgs(argv.slice(1));
   const coexistence = flags.includes('--coexistence');
-  const client = connectMipProcess(command, cmdArgs, { framed, timeoutMs: 15_000 });
+  const client = connectCliHost(command, cmdArgs, { framed, timeoutMs: 15_000 });
+  let exitCode = 1;
   try {
     const report = coexistence ? await runMipCoexistenceConformance(client) : await runMipConformance(client);
     if (markdown) {
@@ -163,31 +214,51 @@ if (sub === 'conformance') {
     } else {
       process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
     }
-    process.exit(report.conformant ? 0 : 1);
+    exitCode = report.conformant ? 0 : 1;
   } finally {
     await client.close();
   }
+  process.exit(exitCode);
 }
 
-if (sub === 'host-web') {
-  const hostPath = join(pkgRoot, 'hosts', 'playwright-web', 'host.mjs');
-  const child = spawn(process.execPath, [hostPath, ...argv.slice(1)], { stdio: 'inherit' });
+async function runHostSubprocess(hostPath, hostArgs) {
+  const child = spawn(process.execPath, [hostPath, ...hostArgs], { stdio: 'inherit' });
+  const forwardSignal = (sig) => {
+    if (!child.killed && child.exitCode === null) {
+      child.kill(sig);
+    }
+  };
+  process.on('SIGINT', forwardSignal);
+  process.on('SIGTERM', forwardSignal);
+  process.on('SIGHUP', forwardSignal);
   const exitCode = await new Promise((resolveExit) => {
     child.on('exit', (code) => resolveExit(code ?? 0));
     child.on('error', () => resolveExit(1));
   });
+  process.off('SIGINT', forwardSignal);
+  process.off('SIGTERM', forwardSignal);
+  process.off('SIGHUP', forwardSignal);
   process.exit(exitCode);
+}
+
+if (sub === 'host-web') {
+  await runHostSubprocess(join(pkgRoot, 'hosts', 'playwright-web', 'host.mjs'), argv.slice(1));
+}
+
+if (sub === 'host-cdp') {
+  await runHostSubprocess(join(pkgRoot, 'hosts', 'cdp-web', 'host.mjs'), argv.slice(1));
 }
 
 if (sub === 'bridge') {
   const { command, cmdArgs, framed } = parseSpawnArgs(argv.slice(1));
-  const client = connectMipProcess(command, cmdArgs, { framed });
+  const client = connectCliHost(command, cmdArgs, { framed });
+  let code = 1;
   try {
-    const code = await startMipMcpBridge({ mipClient: client });
-    process.exit(code);
+    code = await startMipMcpBridge({ mipClient: client });
   } finally {
     await client.close();
   }
+  process.exit(code);
 }
 
 process.stderr.write(`Unknown command "${sub}". Run "mip --help" for usage.\n`);

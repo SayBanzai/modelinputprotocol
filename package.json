@@ -1,6 +1,6 @@
 {
   "name": "modelinputprotocol",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "mcpName": "org.modelinputprotocol/mip",
   "description": "Model Input Protocol (MIP v0.1) — open JSON-RPC 2.0 protocol, SDK, conformance suite, Human-Agent Coexistence, CLI, and MCP bridge for safe pointer, keyboard, and UI state control.",
   "type": "module",
@@ -33,6 +33,7 @@
     "dist",
     "bin",
     "hosts",
+    "examples",
     "schema",
     "REGISTRY.json",
     "server.json",

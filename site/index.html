@@ -2,13 +2,16 @@
 <html lang="en">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>What is the Model Input Protocol (MIP)?</title>
+<title>Model Input Protocol (MIP) | Open protocol for computer use</title>
 <meta name="description" content="MIP is an open protocol for connecting AI agents to the screen, mouse and keyboard. MCP gives models tools. MIP gives them hands.">
 <link rel="canonical" href="https://modelinputprotocol.org/">
-<meta property="og:type" content="website"><meta property="og:site_name" content="Model Input Protocol"><meta property="og:url" content="https://modelinputprotocol.org/"><meta property="og:title" content="What is the Model Input Protocol (MIP)?"><meta property="og:description" content="MIP is an open protocol for connecting AI agents to the screen, mouse and keyboard. MCP gives models tools. MIP gives them hands.">
-<meta name="twitter:card" content="summary">
+<meta name="google-site-verification" content="P5VVwHFXuoXcV5F7cFppo4Z9PfroopLVnxYp6rvvmgs"><meta name="google-site-verification" content="iiLmPSnpRkBzN0PZffhKvnEQky6vDtWOtzniIQBJeqI">
+<meta property="og:type" content="website"><meta property="og:site_name" content="Model Input Protocol"><meta property="og:url" content="https://modelinputprotocol.org/"><meta property="og:title" content="Model Input Protocol (MIP) | Open protocol for computer use"><meta property="og:description" content="MIP is an open protocol for connecting AI agents to the screen, mouse and keyboard. MCP gives models tools. MIP gives them hands.">
+<meta property="og:image" content="https://modelinputprotocol.org/og.png"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta property="og:image:alt" content="Model Input Protocol. MCP gives models tools. MIP gives them hands.">
+<meta name="twitter:card" content="summary_large_image">
 <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme:light)"><meta name="theme-color" content="#0c0c0d" media="(prefers-color-scheme:dark)">
-<link rel="icon" href="/mark.svg" type="image/svg+xml"><link rel="stylesheet" href="/site.css"><script src="/site.js" defer></script>
+<link rel="icon" href="/favicon.ico" sizes="48x48"><link rel="icon" href="/mark.svg" type="image/svg+xml"><link rel="stylesheet" href="/site.css"><script src="/site.js" defer></script>
+<script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"WebSite","@id":"https://modelinputprotocol.org/#site","url":"https://modelinputprotocol.org/","name":"Model Input Protocol","alternateName":["MIP","modelinputprotocol.org"],"creator":{"@type":"Person","@id":"https://github.com/gentianmevlani","name":"Gentian Mevlani","url":"https://github.com/gentianmevlani"}},{"@type":"TechArticle","@id":"https://modelinputprotocol.org/#article","url":"https://modelinputprotocol.org/","headline":"What is the Model Input Protocol (MIP)?","description":"MIP is an open protocol for connecting AI agents to the screen, mouse and keyboard. MCP gives models tools. MIP gives them hands.","image":"https://modelinputprotocol.org/og.png","datePublished":"2026-12-31","dateModified":"2026-12-31","inLanguage":"en","author":{"@type":"Person","@id":"https://github.com/gentianmevlani","name":"Gentian Mevlani","url":"https://github.com/gentianmevlani"},"isPartOf":{"@id":"https://modelinputprotocol.org/#site"}},{"@type":"SoftwareSourceCode","name":"modelinputprotocol","description":"TypeScript and Python SDKs for the Model Input Protocol","codeRepository":"https://github.com/SayBanzai/modelinputprotocol","programmingLanguage":["TypeScript","Python"],"license":"https://www.apache.org/licenses/LICENSE-2.0","author":{"@type":"Person","@id":"https://github.com/gentianmevlani","name":"Gentian Mevlani","url":"https://github.com/gentianmevlani"}}]}</script>
 </head>
 <body>
 <a class="skip" href="#main">Skip to the text</a>
@@ -149,7 +152,7 @@ with connect_mip_process(["banzai", "mip"]) as mip:
 
     check = mip.verify({"containsText": "Saved"})
     print(check["passed"])</code></pre></div>
-  <div class="note"><p><b>Live now:</b> <a href="https://www.npmjs.com/package/modelinputprotocol">npm (<code>modelinputprotocol@0.1.1</code>)</a>, <a href="https://pypi.org/project/modelinputprotocol/">PyPI (<code>modelinputprotocol==0.1.1</code>)</a>, and <a href="https://github.com/SayBanzai/modelinputprotocol">GitHub</a>. JSON Schema: <a href="/schema/v0.1.json">https://modelinputprotocol.org/schema/v0.1.json</a></p></div>
+  <div class="note"><p><b>Live now:</b> <a href="https://www.npmjs.com/package/modelinputprotocol">npm (<code>modelinputprotocol@0.1.2</code>)</a>, <a href="https://pypi.org/project/modelinputprotocol/">PyPI (<code>modelinputprotocol==0.1.1</code>)</a>, and <a href="https://github.com/SayBanzai/modelinputprotocol">GitHub</a>. JSON Schema: <a href="/schema/v0.1.json">https://modelinputprotocol.org/schema/v0.1.json</a></p></div>
 
   <h2 id="conformance">Conformance</h2>
   <p>A host may call itself <b>MIP-0.1 Conformant</b> when it passes all ten core checks. Six make sure it answers correctly. The other four try something it must refuse: an old screen, a password field, an unapproved payment and an app outside its fence.</p>
@@ -176,7 +179,7 @@ with connect_mip_process(["banzai", "mip"]) as mip:
 <nav class="toc" aria-label="On this page"><b>On this page</b><ul><li><a href="#enable">What can MIP enable?</a></li><li><a href="#mcp">MIP and MCP</a></li><li><a href="#how">How it works</a></li><li><a href="#safety">Safety is in the host</a></li><li><a href="#coexistence">Work while agents work</a></li><li><a href="#sdks">SDKs</a></li><li><a href="#conformance">Conformance</a></li><li><a href="#registry">Registry</a></li><li><a href="#more">Learn more</a></li></ul></nav>
 </div>
 <footer class="foot"><div>
-  <p>MIP was created by the makers of <a href="https://saybanzai.com/">Banzai</a>. It is an independent project, and is not part of or endorsed by the Model Context Protocol project.</p>
+  <p>MIP was created by <a href="https://github.com/gentianmevlani">Gentian Mevlani</a>, the maker of <a href="https://saybanzai.com/">Banzai</a>. It is an independent project, and is not part of or endorsed by the Model Context Protocol project.</p>
   <a href="/specification">Specification</a><a href="/schema/v0.1.json">JSON Schema</a><a href="/registry.json">Registry</a><a href="https://github.com/SayBanzai/modelinputprotocol">GitHub</a><a href="/commercial">Licenses and certification</a><a href="https://saybanzai.com/">Banzai</a><a href="https://skimpcode.com/">SkimpCode</a><span>Apache 2.0</span>
 </div></footer>
 </body>

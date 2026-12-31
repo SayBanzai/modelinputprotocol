@@ -31,6 +31,7 @@ import {
 } from './types.ts';
 
 const VALID_ISOLATION_MODES = new Set<MipIsolationMode>(['background', 'virtual-display', 'shared']);
+const VALID_OBSERVE_MODES = new Set<'ax' | 'hybrid' | 'region'>(['ax', 'hybrid', 'region']);
 
 const VALID_ACTIONS = new Set<MipActionKind>([
   'click',
@@ -43,20 +44,236 @@ const VALID_ACTIONS = new Set<MipActionKind>([
   'focus',
 ]);
 
+const COORDINATE_HIT_RADIUS_PX = 12;
+
+/** Invisible / format / zero-width / bidi / soft-hyphen / control characters stripped before safety matching. */
+const INVISIBLE_CHARS_RE =
+  /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F\u00AD\u034F\u061C\u115F\u1160\u17B4\u17B5\u180B-\u180E\u200B-\u200F\u202A-\u202E\u2060-\u206F\u3164\uFE00-\uFE0F\uFEFF\uFFA0\p{Cf}\u{E0000}-\u{E007F}]/gu;
+
+const COMBINING_MARKS_RE = /\p{M}+/gu;
+const UNICODE_DASH_RE = /[\u2010-\u2015\u2212\uFE58\uFE63\uFF0D]/g;
+const UNICODE_SPACE_RE = /[\t\r\n\v\f\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000]/g;
+
+/** Common Cyrillic, Greek, Latin-Extended, and small-cap homoglyphs folded to ASCII Latin. */
+const CONFUSABLE_MAP: Readonly<Record<string, string>> = Object.freeze({
+  // Cyrillic uppercase & lowercase
+  '\u0410': 'A', '\u0430': 'a', // А а
+  '\u0412': 'B', '\u0432': 'b', // В в
+  '\u0421': 'C', '\u0441': 'c', // С с
+  '\u0500': 'D', '\u0501': 'd', // Ԁ ԁ
+  '\u0415': 'E', '\u0435': 'e', // Е е
+  '\u0401': 'E', '\u0451': 'e', // Ё ё
+  '\u0404': 'E', '\u0454': 'e', // Є є
+  '\u050C': 'G', '\u050D': 'g', // Ԍ ԍ
+  '\u041D': 'H', '\u043D': 'h', // Н н
+  '\u04BA': 'H', '\u04BB': 'h', // Һ һ
+  '\u0406': 'I', '\u0456': 'i', // І і
+  '\u0407': 'I', '\u0457': 'i', // Ї ї
+  '\u04C0': 'I', '\u04CF': 'l', // Ӏ ӏ
+  '\u0408': 'J', '\u0458': 'j', // Ј ј
+  '\u041A': 'K', '\u043A': 'k', // К к
+  '\u049A': 'K', '\u049B': 'k', // Қ қ
+  '\u041C': 'M', '\u043C': 'm', // М м
+  '\u041E': 'O', '\u043E': 'o', // О о
+  '\u04E8': 'O', '\u04E9': 'o', // Ө ө
+  '\u0420': 'P', '\u0440': 'p', // Р р
+  '\u051A': 'Q', '\u051B': 'q', // Ԛ ԛ
+  '\u0405': 'S', '\u0455': 's', // Ѕ ѕ
+  '\u0422': 'T', '\u0442': 't', // Т т
+  '\u0423': 'Y', '\u0443': 'y', // У у
+  '\u04AE': 'Y', '\u04AF': 'y', // Ү ү
+  '\u0474': 'V', '\u0475': 'v', // Ѵ ѵ
+  '\u051C': 'W', '\u051D': 'w', // Ԝ ԝ
+  '\u0425': 'X', '\u0445': 'x', // Х х
+  // Greek uppercase & lowercase
+  '\u0391': 'A', '\u03B1': 'a', // Α α
+  '\u0392': 'B', '\u03B2': 'b', // Β β
+  '\u0395': 'E', '\u03B5': 'e', // Ε ε
+  '\u0396': 'Z', '\u03B6': 'z', // Ζ ζ
+  '\u0397': 'H', '\u03B7': 'h', // Η η
+  '\u0399': 'I', '\u03B9': 'i', // Ι ι
+  '\u039A': 'K', '\u03BA': 'k', // Κ κ
+  '\u039C': 'M', '\u03BC': 'm', // Μ μ
+  '\u039D': 'N', '\u03BD': 'v', // Ν ν
+  '\u039F': 'O', '\u03BF': 'o', // Ο ο
+  '\u03A1': 'P', '\u03C1': 'p', // Ρ ρ
+  '\u03F9': 'C', '\u03F2': 'c', // Ϲ ϲ
+  '\u03A4': 'T', '\u03C4': 't', // Τ τ
+  '\u03A5': 'Y', '\u03C5': 'u', // Υ υ
+  '\u03A7': 'X', '\u03C7': 'x', // Χ χ
+  // Latin Extended, IPA, and small-cap confusables
+  '\u0131': 'i', '\u0237': 'j', // ı ȷ
+  '\u00DF': 'ss', '\u1E9E': 'SS', // ß ẞ
+  '\u00D8': 'O', '\u00F8': 'o', // Ø ø
+  '\u0141': 'L', '\u0142': 'l', // Ł ł
+  '\u0110': 'D', '\u0111': 'd', // Đ đ
+  '\u00D0': 'D', '\u00F0': 'd', // Ð ð
+  '\u0251': 'a', '\u0261': 'g', '\u026A': 'i', '\u028F': 'y', '\u027E': 'r',
+  '\u1D00': 'a', '\u0299': 'b', '\u1D04': 'c', '\u1D05': 'd', '\u1D07': 'e',
+  '\uA730': 'f', '\u0262': 'g', '\u029C': 'h', '\u1D0A': 'j', '\u1D0B': 'k',
+  '\u029F': 'l', '\u1D0D': 'm', '\u0274': 'n', '\u1D0F': 'o', '\u1D18': 'p',
+  '\u0280': 'r', '\uA731': 's', '\u1D1B': 't', '\u1D1C': 'u', '\u1D20': 'v',
+  '\u1D21': 'w', '\u1D22': 'z',
+});
+
+function foldConfusables(input: string): string {
+  const stripped = input.replace(INVISIBLE_CHARS_RE, '');
+  const nfkc = stripped.normalize('NFKC');
+  const noMarks = nfkc.normalize('NFD').replace(COMBINING_MARKS_RE, '');
+  let folded = '';
+  for (const ch of noMarks) {
+    folded += CONFUSABLE_MAP[ch] ?? ch;
+  }
+  return folded.replace(UNICODE_DASH_RE, '-').replace(UNICODE_SPACE_RE, ' ');
+}
+
+/**
+ * Produces normalized safety-matching representations of a UI label or AX descriptor,
+ * defeating zero-width/bidi injection, NFKC fullwidth/math variants, combining diacritics,
+ * Cyrillic/Greek homoglyphs, camelCase/underscore boundaries, and single-letter spacing.
+ */
+export function normalizeSafetyText(raw: string): string {
+  if (!raw) return '';
+  const folded = foldConfusables(raw);
+  const splitCamel = folded
+    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+    .replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2');
+  return splitCamel
+    .toLowerCase()
+    .replace(/[_\-./\\:;,|*•·]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function buildSafetyCandidates(raw: string): readonly string[] {
+  if (!raw) return [];
+  const folded = foldConfusables(raw);
+  const rawLower = folded.toLowerCase().replace(/\s+/g, ' ').trim();
+  const normalized = normalizeSafetyText(raw);
+
+  // Collapse runs of 3+ single alphanumeric characters separated by single space or punctuation
+  // (e.g. "P a s s w o r d", "P.a.y  N.o.w", "D-e-l-e-t-e", "C V V") while preserving double-space word breaks.
+  const singleCharPrepared = folded
+    .toLowerCase()
+    .replace(/ {2,}/g, '  ')
+    .replace(/([a-z0-9])[_\-./\\*•·]+(?=[a-z0-9])/g, '$1 ');
+  const collapsed = singleCharPrepared
+    .replace(/(^|[^a-z0-9])([a-z0-9](?: [a-z0-9]){2,})(?=$|[^a-z0-9])/g, (_m, lead: string, run: string) => {
+      return `${lead}${run.replace(/ /g, '')}`;
+    })
+    .replace(/[_\-./\\:;,|*•·]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  const out: string[] = [];
+  if (normalized) out.push(normalized);
+  if (rawLower && rawLower !== normalized) out.push(rawLower);
+  if (collapsed && collapsed !== normalized && collapsed !== rawLower) out.push(collapsed);
+  return out;
+}
+
+export function matchesSecureField(raw: string): boolean {
+  for (const candidate of buildSafetyCandidates(raw)) {
+    if (SECURE_FIELD_RE.test(candidate)) return true;
+  }
+  return false;
+}
+
+export function matchesCommitBoundary(raw: string): boolean {
+  for (const candidate of buildSafetyCandidates(raw)) {
+    if (COMMIT_BOUNDARY_RE.test(candidate)) return true;
+  }
+  return false;
+}
+
 export interface MipServerOptions {
   readonly driver: MipHostDriver;
   readonly input?: Readable;
   readonly output?: Writable;
   /** When false (default), untrusted clients cannot weaken mandatory safety rails via mip/fence/set. */
   readonly allowFenceWeakening?: boolean;
+  /** When true, once allowedApps is restricted it becomes monotonically locked even if initially empty. */
+  readonly lockAllowedApps?: boolean;
 }
 
 function normBundle(id: string | undefined | null): string {
-  return String(id ?? '').trim().toLowerCase();
+  return foldConfusables(String(id ?? '')).trim().toLowerCase();
 }
 
 function uniqueBundles(list: readonly string[]): string[] {
   return [...new Set(list.map(normBundle).filter(Boolean))];
+}
+
+function isValidCoordinate(coord: unknown): coord is readonly [number, number] {
+  return (
+    Array.isArray(coord) &&
+    coord.length === 2 &&
+    typeof coord[0] === 'number' &&
+    typeof coord[1] === 'number' &&
+    Number.isFinite(coord[0]) &&
+    Number.isFinite(coord[1])
+  );
+}
+
+function parseSliceLineCoord(line: string): readonly [number, number] | null {
+  const m = /\((-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\)\s*$/.exec(line.trim());
+  if (!m) return null;
+  const x = Number(m[1]);
+  const y = Number(m[2]);
+  return Number.isFinite(x) && Number.isFinite(y) ? [x, y] : null;
+}
+
+function parseSliceLineQuotedLabel(line: string): string {
+  const m = /"([^"]*)"/.exec(line);
+  return m ? m[1]! : '';
+}
+
+function inspectTargetLines(obs: MipObserveResult | null, req: MipActParams): readonly string[] {
+  if (!obs || typeof obs.slice !== 'string' || !obs.slice) return [];
+  const lines = obs.slice.split('\n');
+  const matched = new Set<string>();
+
+  if (typeof req.targetId === 'number' && Number.isInteger(req.targetId) && req.targetId >= 0) {
+    const marker = `[${req.targetId}]`;
+    for (const line of lines) {
+      const trimmed = line.trim();
+      if (trimmed === marker || trimmed.startsWith(`${marker} `) || trimmed.startsWith(`${marker}\t`)) {
+        matched.add(trimmed);
+      }
+    }
+  }
+
+  const labelNorm = typeof req.targetLabel === 'string' ? normalizeSafetyText(req.targetLabel) : '';
+  if (labelNorm) {
+    for (const line of lines) {
+      const quoted = parseSliceLineQuotedLabel(line);
+      if (quoted && normalizeSafetyText(quoted) === labelNorm) {
+        matched.add(line.trim());
+      }
+    }
+  }
+
+  if (matched.size === 0 && req.targetId === undefined && !labelNorm && isValidCoordinate(req.coordinate)) {
+    const [cx, cy] = req.coordinate;
+    for (const line of lines) {
+      const pos = parseSliceLineCoord(line);
+      if (!pos) continue;
+      const dist = Math.hypot(pos[0] - cx, pos[1] - cy);
+      if (dist <= COORDINATE_HIT_RADIUS_PX) {
+        matched.add(line.trim());
+      }
+    }
+  }
+
+  return [...matched];
+}
+
+function safeWriteFrame(output: Writable, payload: unknown, framed: boolean): void {
+  try {
+    writeJsonRpcFrame(output, payload, framed);
+  } catch {
+    // Stream closed or broken pipe; reader teardown resolves server lifecycle cleanly.
+  }
 }
 
 /**
@@ -70,11 +287,13 @@ export function createMipServer(options: MipServerOptions): Promise<number> {
   const { driver } = options;
 
   const baselineDeniedApps = uniqueBundles([...DEFAULT_DENIED_APP_BUNDLES, ...(driver.initialFence?.deniedApps ?? [])]);
+  const baselineAllowedApps = uniqueBundles(driver.initialFence?.allowedApps ?? []);
   const allowFenceWeakening = options.allowFenceWeakening === true;
+  const allowedAppsLocked = !allowFenceWeakening && (baselineAllowedApps.length > 0 || options.lockAllowedApps === true);
 
   let fence: MipFencePolicy = {
     deniedApps: baselineDeniedApps,
-    allowedApps: uniqueBundles(driver.initialFence?.allowedApps ?? []),
+    allowedApps: baselineAllowedApps,
     denyTerminals: driver.initialFence?.denyTerminals ?? true,
     denySecureFields: driver.initialFence?.denySecureFields ?? true,
     requireCommitApproval: driver.initialFence?.requireCommitApproval ?? true,
@@ -85,6 +304,8 @@ export function createMipServer(options: MipServerOptions): Promise<number> {
   let activeDisplayId: number | null = null;
   let activeLeaseId: string | null = null;
   let lastObservation: MipObserveResult | null = null;
+
+  const hasActiveVirtualDisplay = (): boolean => activeDisplayId !== null && activeLeaseId !== null;
 
   const checkAppFence = (bundleId: string): void => {
     const clean = normBundle(bundleId);
@@ -112,11 +333,19 @@ export function createMipServer(options: MipServerOptions): Promise<number> {
     }
   };
 
-  const inspectTargetLine = (obs: MipObserveResult | null, targetId?: number): string => {
-    if (!obs || targetId === undefined) return '';
-    const marker = `[${targetId}]`;
-    const line = obs.slice.split('\n').find((l) => l.trim().startsWith(marker));
-    return line ?? '';
+  const checkHumanYield = async (effectiveIsolation: MipIsolationMode): Promise<void> => {
+    const isIsolatedVirtualDisplay = effectiveIsolation === 'virtual-display' && hasActiveVirtualDisplay();
+    if (fence.yieldOnHumanInput !== false && !isIsolatedVirtualDisplay && driver.humanStatus) {
+      const hs = await driver.humanStatus();
+      if (hs.humanActive) {
+        const idleMs = typeof hs.idleMs === 'number' && Number.isFinite(hs.idleMs) && hs.idleMs >= 0 ? hs.idleMs : 0;
+        throw new MipProtocolError(
+          MIP_ERRORS.HUMAN_YIELD,
+          'MIP yielded to active human input on the shared display. Retry when idle or call mip/session/isolate with mode "virtual-display".',
+          { idleMs, isolationMode: effectiveIsolation, yielded: true },
+        );
+      }
+    }
   };
 
   const handleMethod = async (method: string, params: Record<string, unknown>): Promise<unknown> => {
@@ -139,7 +368,49 @@ export function createMipServer(options: MipServerOptions): Promise<number> {
       }
 
       case 'mip/fence/set': {
-        const patch = params as MipFencePatch;
+        const rawPatch = params as Record<string, unknown>;
+
+        // Strict runtime type validation prevents type-confusion bypasses (e.g. denyTerminals: 0 or "").
+        for (const flag of ['denyTerminals', 'denySecureFields', 'requireCommitApproval', 'yieldOnHumanInput'] as const) {
+          if (rawPatch[flag] !== undefined && typeof rawPatch[flag] !== 'boolean') {
+            throw new MipProtocolError(
+              MIP_ERRORS.INVALID_PARAMS,
+              `Fence field "${flag}" must be a boolean.`,
+              { field: flag },
+            );
+          }
+        }
+        for (const listField of ['deniedApps', 'allowedApps'] as const) {
+          if (rawPatch[listField] !== undefined) {
+            if (!Array.isArray(rawPatch[listField]) || !(rawPatch[listField] as unknown[]).every((v) => typeof v === 'string')) {
+              throw new MipProtocolError(
+                MIP_ERRORS.INVALID_PARAMS,
+                `Fence field "${listField}" must be an array of strings.`,
+                { field: listField },
+              );
+            }
+          }
+        }
+        if (
+          rawPatch.isolationMode !== undefined &&
+          (typeof rawPatch.isolationMode !== 'string' || !VALID_ISOLATION_MODES.has(rawPatch.isolationMode as MipIsolationMode))
+        ) {
+          throw new MipProtocolError(
+            MIP_ERRORS.INVALID_PARAMS,
+            `Invalid isolationMode "${String(rawPatch.isolationMode)}".`,
+          );
+        }
+
+        const patch = rawPatch as MipFencePatch;
+
+        if (patch.isolationMode === 'virtual-display' && !hasActiveVirtualDisplay()) {
+          throw new MipProtocolError(
+            MIP_ERRORS.ISOLATION_REQUIRED,
+            'Cannot set isolationMode to "virtual-display" without an active virtual-display lease. Call mip/session/isolate first.',
+            { isolationMode: 'virtual-display', leaseRequired: true },
+          );
+        }
+
         if (!allowFenceWeakening) {
           if (patch.denyTerminals === false && fence.denyTerminals) {
             throw new MipProtocolError(
@@ -162,45 +433,92 @@ export function createMipServer(options: MipServerOptions): Promise<number> {
               { rule: 'requireCommitApproval', locked: true },
             );
           }
-          if (patch.yieldOnHumanInput === false && fence.yieldOnHumanInput) {
+          if (patch.yieldOnHumanInput === false && fence.yieldOnHumanInput !== false) {
             throw new MipProtocolError(
               MIP_ERRORS.FENCE_BLOCKED,
               'MIP host refused weakening mandatory fence: yieldOnHumanInput cannot be disabled by client.',
               { rule: 'yieldOnHumanInput', locked: true },
             );
           }
+          if (patch.isolationMode === 'shared' && fence.isolationMode !== 'shared') {
+            throw new MipProtocolError(
+              MIP_ERRORS.FENCE_BLOCKED,
+              'MIP host refused weakening isolationMode to "shared" via mip/fence/set.',
+              { rule: 'isolationMode', locked: true },
+            );
+          }
         }
-        if (patch.isolationMode !== undefined && !VALID_ISOLATION_MODES.has(patch.isolationMode)) {
-          throw new MipProtocolError(
-            MIP_ERRORS.INVALID_PARAMS,
-            `Invalid isolationMode "${String(patch.isolationMode)}".`,
-          );
+
+        let nextDenied = fence.deniedApps;
+        if (patch.deniedApps !== undefined) {
+          const requestedDenied = uniqueBundles(patch.deniedApps);
+          if (!allowFenceWeakening) {
+            if (requestedDenied.length === 0 && fence.deniedApps.length > 0) {
+              throw new MipProtocolError(
+                MIP_ERRORS.FENCE_BLOCKED,
+                'MIP host refused clearing locked deniedApps.',
+                { rule: 'deniedApps', locked: true },
+              );
+            }
+            // Monotonic union: baseline, org-locked, and previously denied apps can never be removed.
+            nextDenied = uniqueBundles([...fence.deniedApps, ...requestedDenied]);
+          } else {
+            nextDenied = requestedDenied;
+          }
         }
-        // Baseline + host-configured denied apps cannot be stripped by an untrusted client.
-        const nextDenied = patch.deniedApps !== undefined
-          ? uniqueBundles([...baselineDeniedApps, ...patch.deniedApps])
-          : fence.deniedApps;
-        const nextAllowed = patch.allowedApps !== undefined ? uniqueBundles(patch.allowedApps) : fence.allowedApps;
+
+        let nextAllowed = fence.allowedApps;
+        if (patch.allowedApps !== undefined) {
+          const requestedAllowed = uniqueBundles(patch.allowedApps);
+          if (!allowFenceWeakening && allowedAppsLocked && fence.allowedApps.length > 0) {
+            if (requestedAllowed.length === 0) {
+              throw new MipProtocolError(
+                MIP_ERRORS.FENCE_BLOCKED,
+                'MIP host refused clearing locked allowedApps.',
+                { rule: 'allowedApps', locked: true, allowedApps: fence.allowedApps },
+              );
+            }
+            const expanded = requestedAllowed.filter((app) => !fence.allowedApps.includes(app));
+            if (expanded.length > 0) {
+              throw new MipProtocolError(
+                MIP_ERRORS.FENCE_BLOCKED,
+                `MIP host refused expanding locked allowedApps with [${expanded.join(', ')}].`,
+                { rule: 'allowedApps', locked: true, allowedApps: fence.allowedApps, rejectedApps: expanded },
+              );
+            }
+          }
+          nextAllowed = requestedAllowed;
+        }
+
         fence = {
           deniedApps: nextDenied,
           allowedApps: nextAllowed,
-          denyTerminals: patch.denyTerminals === false ? false : (patch.denyTerminals ?? fence.denyTerminals),
-          denySecureFields: patch.denySecureFields === false ? false : (patch.denySecureFields ?? fence.denySecureFields),
-          requireCommitApproval:
-            patch.requireCommitApproval === false ? false : (patch.requireCommitApproval ?? fence.requireCommitApproval),
+          denyTerminals: patch.denyTerminals ?? fence.denyTerminals,
+          denySecureFields: patch.denySecureFields ?? fence.denySecureFields,
+          requireCommitApproval: patch.requireCommitApproval ?? fence.requireCommitApproval,
           isolationMode: patch.isolationMode ?? fence.isolationMode,
-          yieldOnHumanInput:
-            patch.yieldOnHumanInput === false ? false : (patch.yieldOnHumanInput ?? fence.yieldOnHumanInput),
+          yieldOnHumanInput: patch.yieldOnHumanInput ?? fence.yieldOnHumanInput,
         };
         return fence;
       }
 
       case 'mip/session/isolate': {
         const req = params as unknown as MipIsolateParams;
-        const mode: MipIsolationMode = req?.mode ?? 'background';
-        if (!VALID_ISOLATION_MODES.has(mode)) {
+        const mode = (req?.mode ?? 'background') as MipIsolationMode;
+        if (typeof mode !== 'string' || !VALID_ISOLATION_MODES.has(mode)) {
           throw new MipProtocolError(MIP_ERRORS.INVALID_PARAMS, `Invalid MIP isolation mode "${String(mode)}".`);
         }
+        if (req?.width !== undefined && (typeof req.width !== 'number' || !Number.isInteger(req.width) || req.width < 320)) {
+          throw new MipProtocolError(MIP_ERRORS.INVALID_PARAMS, `Invalid isolation width "${String(req.width)}".`);
+        }
+        if (req?.height !== undefined && (typeof req.height !== 'number' || !Number.isInteger(req.height) || req.height < 240)) {
+          throw new MipProtocolError(MIP_ERRORS.INVALID_PARAMS, `Invalid isolation height "${String(req.height)}".`);
+        }
+        if (typeof req?.bundleId === 'string' && req.bundleId.trim()) {
+          // Prevent staging denied apps, terminals, or apps outside allowedApps onto an isolated display.
+          checkAppFence(req.bundleId);
+        }
+
         if (mode === 'virtual-display') {
           if (!driver.isolate) {
             throw new MipProtocolError(
@@ -210,10 +528,29 @@ export function createMipServer(options: MipServerOptions): Promise<number> {
             );
           }
           const res: MipIsolateResult = await driver.isolate(req);
+          if (
+            !res ||
+            res.ok !== true ||
+            res.mode !== 'virtual-display' ||
+            typeof res.displayId !== 'number' ||
+            !Number.isFinite(res.displayId) ||
+            typeof res.leaseId !== 'string' ||
+            !res.leaseId.trim()
+          ) {
+            throw new MipProtocolError(
+              MIP_ERRORS.ISOLATION_REQUIRED,
+              'Host failed to allocate a valid virtual-display lease.',
+              { mode },
+            );
+          }
           activeDisplayId = res.displayId;
           activeLeaseId = res.leaseId;
           fence = { ...fence, isolationMode: 'virtual-display' };
           return res;
+        }
+
+        if (activeLeaseId !== null && driver.releaseIsolation) {
+          await driver.releaseIsolation({ leaseId: activeLeaseId, restoreWindow: true }).catch(() => undefined);
         }
         if (driver.isolate) {
           const res = await driver.isolate({ ...req, mode });
@@ -237,6 +574,16 @@ export function createMipServer(options: MipServerOptions): Promise<number> {
 
       case 'mip/session/release': {
         const req = params as MipReleaseParams;
+        if (req.leaseId !== undefined && typeof req.leaseId !== 'string') {
+          throw new MipProtocolError(MIP_ERRORS.INVALID_PARAMS, 'leaseId must be a string when provided.');
+        }
+        if (req.leaseId && activeLeaseId && req.leaseId !== activeLeaseId) {
+          throw new MipProtocolError(
+            MIP_ERRORS.INVALID_PARAMS,
+            `Unknown or mismatched isolation leaseId "${req.leaseId}".`,
+            { requestedLeaseId: req.leaseId, activeLeaseId },
+          );
+        }
         if (driver.releaseIsolation) {
           const res: MipReleaseResult = await driver.releaseIsolation({
             leaseId: req.leaseId ?? activeLeaseId ?? undefined,
@@ -264,10 +611,14 @@ export function createMipServer(options: MipServerOptions): Promise<number> {
           ? await driver.humanStatus()
           : { humanActive: false, idleMs: 60_000 };
         const mode = fence.isolationMode ?? 'background';
+        const idleMs = typeof status.idleMs === 'number' && Number.isFinite(status.idleMs) && status.idleMs >= 0
+          ? status.idleMs
+          : 0;
+        const isolated = mode === 'virtual-display' && hasActiveVirtualDisplay();
         return {
-          humanActive: status.humanActive,
-          idleMs: status.idleMs,
-          yielded: Boolean(status.humanActive && mode !== 'virtual-display' && fence.yieldOnHumanInput !== false),
+          humanActive: Boolean(status.humanActive),
+          idleMs,
+          yielded: Boolean(status.humanActive && !isolated && fence.yieldOnHumanInput !== false),
           isolationMode: mode,
           activeDisplayId,
           leaseId: activeLeaseId,
@@ -276,6 +627,18 @@ export function createMipServer(options: MipServerOptions): Promise<number> {
 
       case 'mip/observe': {
         const req = params as MipObserveParams;
+        if (req.mode !== undefined && (typeof req.mode !== 'string' || !VALID_OBSERVE_MODES.has(req.mode))) {
+          throw new MipProtocolError(MIP_ERRORS.INVALID_PARAMS, `Invalid MIP observe mode "${String(req.mode)}".`);
+        }
+        if (req.displayId !== undefined && (typeof req.displayId !== 'number' || !Number.isInteger(req.displayId) || req.displayId < 0)) {
+          throw new MipProtocolError(MIP_ERRORS.INVALID_PARAMS, `Invalid displayId "${String(req.displayId)}".`);
+        }
+        if (req.pid !== undefined && (typeof req.pid !== 'number' || !Number.isInteger(req.pid) || req.pid < 1)) {
+          throw new MipProtocolError(MIP_ERRORS.INVALID_PARAMS, `Invalid pid "${String(req.pid)}".`);
+        }
+        if (req.maxItems !== undefined && (typeof req.maxItems !== 'number' || !Number.isInteger(req.maxItems) || req.maxItems < 1)) {
+          throw new MipProtocolError(MIP_ERRORS.INVALID_PARAMS, `Invalid maxItems "${String(req.maxItems)}".`);
+        }
         const effectiveDisplay = req.displayId ?? activeDisplayId ?? undefined;
         const obs = await driver.observe({
           ...req,
@@ -290,30 +653,63 @@ export function createMipServer(options: MipServerOptions): Promise<number> {
         if (!req || typeof req.action !== 'string' || !VALID_ACTIONS.has(req.action)) {
           throw new MipProtocolError(MIP_ERRORS.INVALID_PARAMS, `Invalid MIP action "${String(req?.action)}".`);
         }
+        if (req.coordinate !== undefined && !isValidCoordinate(req.coordinate)) {
+          throw new MipProtocolError(MIP_ERRORS.INVALID_PARAMS, 'coordinate must be a 2-element array of finite numbers.');
+        }
+        if (req.toCoordinate !== undefined && !isValidCoordinate(req.toCoordinate)) {
+          throw new MipProtocolError(MIP_ERRORS.INVALID_PARAMS, 'toCoordinate must be a 2-element array of finite numbers.');
+        }
+        if (req.targetId !== undefined && (typeof req.targetId !== 'number' || !Number.isInteger(req.targetId) || req.targetId < 0)) {
+          throw new MipProtocolError(MIP_ERRORS.INVALID_PARAMS, `Invalid targetId "${String(req.targetId)}".`);
+        }
+        if (req.displayId !== undefined && (typeof req.displayId !== 'number' || !Number.isInteger(req.displayId) || req.displayId < 0)) {
+          throw new MipProtocolError(MIP_ERRORS.INVALID_PARAMS, `Invalid displayId "${String(req.displayId)}".`);
+        }
 
         const effectiveIsolation: MipIsolationMode = req.isolation ?? fence.isolationMode ?? 'background';
-        if (!VALID_ISOLATION_MODES.has(effectiveIsolation)) {
+        if (typeof effectiveIsolation !== 'string' || !VALID_ISOLATION_MODES.has(effectiveIsolation)) {
           throw new MipProtocolError(MIP_ERRORS.INVALID_PARAMS, `Invalid MIP isolation "${String(effectiveIsolation)}".`);
         }
-        const effectiveDisplay = req.displayId ?? activeDisplayId ?? undefined;
 
-        // 0a. Human Coexistence Yield: never fight the human when they are actively using a non-isolated display.
-        if (fence.yieldOnHumanInput !== false && effectiveIsolation !== 'virtual-display' && driver.humanStatus) {
-          const hs = await driver.humanStatus();
-          if (hs.humanActive) {
+        // Prevent spoofing virtual-display isolation without an active lease or targeting a different displayId.
+        if (effectiveIsolation === 'virtual-display') {
+          if (!hasActiveVirtualDisplay()) {
             throw new MipProtocolError(
-              MIP_ERRORS.HUMAN_YIELD,
-              'MIP yielded to active human input on the shared display. Retry when idle or call mip/session/isolate with mode "virtual-display".',
-              { idleMs: hs.idleMs, isolationMode: effectiveIsolation, yielded: true },
+              MIP_ERRORS.ISOLATION_REQUIRED,
+              'Action requested "virtual-display" isolation, but no virtual-display lease is active. Call mip/session/isolate with mode "virtual-display" first.',
+              { isolation: effectiveIsolation, action: req.action, leaseRequired: true },
+            );
+          }
+          if (req.displayId !== undefined && req.displayId !== activeDisplayId) {
+            throw new MipProtocolError(
+              MIP_ERRORS.ISOLATION_REQUIRED,
+              `Action requested displayId ${req.displayId} while isolated virtual display is ${String(activeDisplayId)}.`,
+              { isolation: effectiveIsolation, action: req.action, requestedDisplayId: req.displayId, activeDisplayId },
             );
           }
         }
 
+        // Prevent per-call unilateral escalation from background/virtual-display to shared mode.
+        if (req.isolation === 'shared' && fence.isolationMode !== 'shared' && !allowFenceWeakening) {
+          throw new MipProtocolError(
+            MIP_ERRORS.ISOLATION_REQUIRED,
+            `Cannot escalate action to "shared" while session isolationMode is "${String(fence.isolationMode)}".`,
+            { isolation: 'shared', sessionIsolationMode: fence.isolationMode, action: req.action },
+          );
+        }
+
+        const effectiveDisplay = req.displayId ?? activeDisplayId ?? undefined;
+
+        // 0a. Human Coexistence Yield: never fight the human when they are actively using a non-isolated display.
+        await checkHumanYield(effectiveIsolation);
+
         // 0b. Background non-focus-stealing guard: reject actions that require stealing the physical cursor.
+        const hasTargetId = typeof req.targetId === 'number' && Number.isInteger(req.targetId) && req.targetId >= 0;
+        const hasTargetLabel = typeof req.targetLabel === 'string' && req.targetLabel.trim().length > 0;
         const isRawPointerOnBackground =
           effectiveIsolation === 'background' &&
           (req.action === 'drag' ||
-            (req.coordinate !== undefined && req.targetId === undefined && !req.targetLabel && req.action !== 'scroll'));
+            (req.coordinate !== undefined && !hasTargetId && !hasTargetLabel && req.action !== 'scroll'));
         if (isRawPointerOnBackground) {
           throw new MipProtocolError(
             MIP_ERRORS.ISOLATION_REQUIRED,
@@ -338,28 +734,43 @@ export function createMipServer(options: MipServerOptions): Promise<number> {
           );
         }
 
-        // 3. Secure / password field block
-        const targetLine = inspectTargetLine(current, req.targetId);
-        const descriptor = `${req.targetLabel ?? ''} ${targetLine}`.trim();
-        if (fence.denySecureFields && SECURE_FIELD_RE.test(descriptor)) {
+        // 3. Secure / password field block (hardened against Unicode / homoglyph / zero-width / spacing obfuscation)
+        const targetLines = inspectTargetLines(current, req);
+        const inspectionItems: string[] = [];
+        if (typeof req.targetLabel === 'string' && req.targetLabel.trim()) {
+          inspectionItems.push(req.targetLabel);
+        }
+        for (const line of targetLines) {
+          inspectionItems.push(line);
+        }
+        const targetSummary = req.targetLabel || targetLines[0] || 'secure field';
+
+        if (fence.denySecureFields && inspectionItems.some((item) => matchesSecureField(item))) {
           throw new MipProtocolError(
             MIP_ERRORS.SECURE_FIELD_BLOCKED,
-            `MIP secure-field fence blocked action targeting "${req.targetLabel || targetLine || 'secure field'}".`,
-            { bundleId: current.bundleId, targetLabel: req.targetLabel },
+            `MIP secure-field fence blocked action targeting "${targetSummary}".`,
+            { bundleId: current.bundleId, ...(req.targetLabel !== undefined ? { targetLabel: req.targetLabel } : {}) },
           );
         }
 
-        // 4. Commit-boundary approval gate
-        const isCommit = COMMIT_BOUNDARY_RE.test(descriptor);
+        // 4. Commit-boundary approval gate (hardened against Unicode / homoglyph / zero-width / spacing obfuscation)
+        const isCommit = inspectionItems.some((item) => matchesCommitBoundary(item));
         if (fence.requireCommitApproval && isCommit) {
           if (req.commitApproved !== true || driver.allowCommitActions === false) {
             throw new MipProtocolError(
               MIP_ERRORS.COMMIT_APPROVAL_REQUIRED,
-              `Commit boundary "${req.targetLabel || targetLine}" requires explicit human approval (commitApproved: true and host commit policy enabled).`,
-              { bundleId: current.bundleId, targetLabel: req.targetLabel, requiresHumanApproval: true },
+              `Commit boundary "${req.targetLabel || targetLines[0] || 'commit target'}" requires explicit human approval (commitApproved: true and host commit policy enabled).`,
+              {
+                bundleId: current.bundleId,
+                ...(req.targetLabel !== undefined ? { targetLabel: req.targetLabel } : {}),
+                requiresHumanApproval: true,
+              },
             );
           }
         }
+
+        // 5. Re-check human yield right before dispatch to close observe->act TOCTOU window.
+        await checkHumanYield(effectiveIsolation);
 
         const result = await driver.act({
           ...req,
@@ -382,9 +793,29 @@ export function createMipServer(options: MipServerOptions): Promise<number> {
           );
         }
         if (!result.ok && result.blockedReason) {
-          const isQuota = /quota|trial|limit/i.test(result.blockedReason);
+          const reasonText = result.blockedReason;
+          if (/err_human_yielded|human[\s_-]*yield|human[\s_-]*active|human[\s_-]*input/i.test(reasonText)) {
+            throw new MipProtocolError(MIP_ERRORS.HUMAN_YIELD, reasonText, {
+              bundleId: result.bundleId,
+              isolationMode: effectiveIsolation,
+              yielded: true,
+            });
+          }
+          if (/isolation[\s_-]*required|pointer[\s_-]*fallback|virtual[\s_-]*display/i.test(reasonText)) {
+            throw new MipProtocolError(MIP_ERRORS.ISOLATION_REQUIRED, reasonText, {
+              bundleId: result.bundleId,
+              isolation: effectiveIsolation,
+              delivery: result.delivery,
+            });
+          }
+          if (/secure[\s_-]*field|password[\s_-]*field/i.test(reasonText)) {
+            throw new MipProtocolError(MIP_ERRORS.SECURE_FIELD_BLOCKED, reasonText, {
+              bundleId: result.bundleId,
+            });
+          }
+          const isQuota = /quota|trial|limit/i.test(reasonText);
           const code = isQuota ? MIP_ERRORS.QUOTA_EXCEEDED : MIP_ERRORS.FENCE_BLOCKED;
-          throw new MipProtocolError(code, result.blockedReason, {
+          throw new MipProtocolError(code, reasonText, {
             bundleId: result.bundleId,
             ...(isQuota && driver.upgradeUrl ? { upgradeUrl: driver.upgradeUrl } : {}),
           });
@@ -454,11 +885,25 @@ export function createMipServer(options: MipServerOptions): Promise<number> {
     attachJsonRpcReader(
       input,
       async (msg, framed) => {
-        const method = typeof msg.method === 'string' ? msg.method : '';
         const id = msg.id !== undefined ? (msg.id as string | number | null) : undefined;
+        if (msg.jsonrpc !== undefined && msg.jsonrpc !== '2.0') {
+          if (id !== undefined) {
+            safeWriteFrame(
+              output,
+              {
+                jsonrpc: '2.0',
+                id,
+                error: { code: MIP_ERRORS.INVALID_REQUEST, message: `Unsupported jsonrpc version "${String(msg.jsonrpc)}".` },
+              },
+              framed,
+            );
+          }
+          return;
+        }
+        const method = typeof msg.method === 'string' ? msg.method : '';
         if (!method) {
           if (id !== undefined) {
-            writeJsonRpcFrame(
+            safeWriteFrame(
               output,
               { jsonrpc: '2.0', id, error: { code: MIP_ERRORS.INVALID_REQUEST, message: 'Missing method.' } },
               framed,
@@ -466,19 +911,26 @@ export function createMipServer(options: MipServerOptions): Promise<number> {
           }
           return;
         }
-        const params =
-          msg.params && typeof msg.params === 'object' && !Array.isArray(msg.params)
-            ? (msg.params as Record<string, unknown>)
-            : {};
+        if (msg.params !== undefined && (typeof msg.params !== 'object' || msg.params === null || Array.isArray(msg.params))) {
+          if (id !== undefined) {
+            safeWriteFrame(
+              output,
+              { jsonrpc: '2.0', id, error: { code: MIP_ERRORS.INVALID_PARAMS, message: 'params must be a JSON object.' } },
+              framed,
+            );
+          }
+          return;
+        }
+        const params = (msg.params as Record<string, unknown> | undefined) ?? {};
         try {
           const result = await handleMethod(method, params);
           if (id !== undefined) {
-            writeJsonRpcFrame(output, { jsonrpc: '2.0', id, result }, framed);
+            safeWriteFrame(output, { jsonrpc: '2.0', id, result }, framed);
           }
         } catch (err) {
           if (id === undefined) return;
           if (err instanceof MipProtocolError) {
-            writeJsonRpcFrame(
+            safeWriteFrame(
               output,
               {
                 jsonrpc: '2.0',
@@ -488,7 +940,7 @@ export function createMipServer(options: MipServerOptions): Promise<number> {
               framed,
             );
           } else {
-            writeJsonRpcFrame(
+            safeWriteFrame(
               output,
               {
                 jsonrpc: '2.0',
@@ -504,6 +956,19 @@ export function createMipServer(options: MipServerOptions): Promise<number> {
         Promise.resolve(driver.dispose?.())
           .catch(() => undefined)
           .finally(() => resolveDone(0));
+      },
+      {
+        onError: (err, framed) => {
+          safeWriteFrame(
+            output,
+            {
+              jsonrpc: '2.0',
+              id: null,
+              error: { code: MIP_ERRORS.INVALID_REQUEST, message: err.message },
+            },
+            framed,
+          );
+        },
       },
     );
   });
