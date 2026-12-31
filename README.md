@@ -1,6 +1,7 @@
 # Model Input Protocol (MIP) v0.1 — `modelinputprotocol`
 
 [![Model Input Protocol (MIP) MCP server](https://glama.ai/mcp/servers/SayBanzai/modelinputprotocol/badges/score.svg)](https://glama.ai/mcp/servers/SayBanzai/modelinputprotocol)
+[![Indexed on TensorBlock MCP Index](https://mcp-index.tensorblock.co/v1/servers/github-saybanzai-modelinputprotocol-bd934c36/badge.svg)](https://www.tensorblock.co/mcp/servers/github-saybanzai-modelinputprotocol-bd934c36)
 
 **MCP connects models to APIs and tools. MIP connects models to cursor, keyboard, and UI surfaces — without hijacking the human's screen.**
 
