@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "modelinputprotocol"
-version = "0.1.0"
+version = "0.1.1"
 description = "Model Input Protocol (MIP v0.1) — zero-dependency Python SDK, fail-closed server, client, and 10-check conformance suite."
 readme = "README.md"
 license = { text = "Apache-2.0" }

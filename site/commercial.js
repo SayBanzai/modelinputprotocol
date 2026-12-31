@@ -20,25 +20,39 @@ for (const b of buttons) b.addEventListener('click', async () => {
 });
 
 if (params.get('checkout') === 'success' && params.get('session_id')) {
-  status.textContent = 'Checking your payment and making your license…';
-  fetch(`/api/fulfill?session_id=${encodeURIComponent(params.get('session_id'))}`).then(async (r) => {
-    const data = await r.json();
-    if (!r.ok || !data.license) { status.textContent = data.error || 'The license could not be made.'; return; }
-    const json = JSON.stringify(data.license, null, 2);
-    $('license-json-box').textContent = json;
-    if (data.activateCommand) $('activate-cmd').textContent = data.activateCommand;
-    let revokeTimer = null;
-    $('download-license-btn').addEventListener('click', () => {
-      const a = document.createElement('a');
-      const url = URL.createObjectURL(new Blob([`${json}\n`], { type: 'application/json' }));
-      a.href = url;
-      a.download = 'mip-license.json';
-      a.click();
-      if (revokeTimer) clearTimeout(revokeTimer);
-      revokeTimer = setTimeout(() => { URL.revokeObjectURL(url); revokeTimer = null; }, 1000);
-    });
-    $('fulfillment-box').hidden = false;
-    status.textContent = '';
-    $('fulfillment-box').scrollIntoView({ behavior: 'smooth' });
-  }).catch(() => { status.textContent = 'The license service did not answer. Reload this page to try again.'; });
+  const sid = params.get('session_id');
+  let retryTimer = null;
+  let attempts = 0;
+  const pollFulfill = () => {
+    attempts += 1;
+    status.textContent = attempts === 1
+      ? 'Checking your payment and making your license…'
+      : `Waiting for Stripe confirmation (attempt ${attempts}/8)…`;
+    fetch(`/api/fulfill?session_id=${encodeURIComponent(sid)}`).then(async (r) => {
+      const data = await r.json();
+      if (r.status === 202 && data.pending && attempts < 8) {
+        if (retryTimer) clearTimeout(retryTimer);
+        retryTimer = setTimeout(() => { retryTimer = null; pollFulfill(); }, 1500);
+        return;
+      }
+      if (!r.ok || !data.license) { status.textContent = data.error || 'The license could not be made.'; return; }
+      const json = JSON.stringify(data.license, null, 2);
+      $('license-json-box').textContent = json;
+      if (data.activateCommand) $('activate-cmd').textContent = data.activateCommand;
+      let revokeTimer = null;
+      $('download-license-btn').addEventListener('click', () => {
+        const a = document.createElement('a');
+        const url = URL.createObjectURL(new Blob([`${json}\n`], { type: 'application/json' }));
+        a.href = url;
+        a.download = 'mip-license.json';
+        a.click();
+        if (revokeTimer) clearTimeout(revokeTimer);
+        revokeTimer = setTimeout(() => { URL.revokeObjectURL(url); revokeTimer = null; }, 1000);
+      });
+      $('fulfillment-box').hidden = false;
+      status.textContent = '';
+      $('fulfillment-box').scrollIntoView({ behavior: 'smooth' });
+    }).catch(() => { status.textContent = 'The license service did not answer. Reload this page to try again.'; });
+  };
+  pollFulfill();
 }

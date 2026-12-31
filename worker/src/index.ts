@@ -32,8 +32,14 @@ export interface MipRegistryDoc {
   readonly hosts: readonly MipRegistryHost[];
 }
 
+export interface MipKvNamespace {
+  get(key: string): Promise<string | null>;
+  put(key: string, value: string, options?: { readonly expirationTtl?: number }): Promise<void>;
+}
+
 export interface MipWorkerEnv {
   readonly ASSETS?: { fetch(request: Request): Promise<Response> };
+  readonly MIP_LICENSES?: MipKvNamespace;
   readonly SITE_ORIGIN?: string;
   readonly COMMERCE_ORIGIN?: string;
   readonly STRIPE_SECRET_KEY?: string;
@@ -383,6 +389,8 @@ export function createMipWorkerHandler(
 
       if (request.method === 'GET' && path === '/api/catalog') {
         const hasLinks = Boolean(env.STRIPE_LINK_PRO || env.STRIPE_LINK_TEAM || env.STRIPE_LINK_CERT);
+        const kvFulfillment = Boolean(env.MIP_LICENSES && env.STRIPE_WEBHOOK_SECRET && env.MIP_AUTHORITY_PRIVKEY_PEM);
+        const apiFulfillment = Boolean(env.STRIPE_SECRET_KEY && env.MIP_AUTHORITY_PRIVKEY_PEM);
         return jsonResponse({
           protocolVersion: '0.1',
           schemaUri: registry.schemaUri,
@@ -390,7 +398,7 @@ export function createMipWorkerHandler(
           commerceOrigin,
           checkoutReady: Boolean(env.STRIPE_SECRET_KEY || hasLinks),
           webhookReady: Boolean(env.STRIPE_WEBHOOK_SECRET && env.MIP_AUTHORITY_PRIVKEY_PEM),
-          fulfillmentReady: Boolean(env.STRIPE_SECRET_KEY && env.MIP_AUTHORITY_PRIVKEY_PEM),
+          fulfillmentReady: kvFulfillment || apiFulfillment,
           catalog: MIP_COMMERCIAL_CATALOG,
         });
       }
@@ -530,11 +538,38 @@ export function createMipWorkerHandler(
         if (!/^cs_[a-zA-Z0-9_]+$/.test(sessionId)) {
           return jsonResponse({ ok: false, error: 'Missing or invalid session_id.' }, 400);
         }
+        if (env.MIP_LICENSES) {
+          const cached = await env.MIP_LICENSES.get(`sess:${sessionId}`);
+          if (cached) {
+            const stored = JSON.parse(cached) as { sku: MipCheckoutSku; license: unknown };
+            return jsonResponse(
+              {
+                ok: true,
+                sku: stored.sku,
+                license: stored.license,
+                activateCommand: 'banzai mip-activate ~/Downloads/mip-license.json',
+              },
+              200,
+              { 'Cache-Control': 'no-store' },
+            );
+          }
+        }
         const stripeKey = env.STRIPE_SECRET_KEY?.trim();
         const privKeyPem = env.MIP_AUTHORITY_PRIVKEY_PEM?.trim();
+        if (!stripeKey && env.MIP_LICENSES && env.STRIPE_WEBHOOK_SECRET && privKeyPem) {
+          return jsonResponse(
+            {
+              ok: false,
+              pending: true,
+              error: 'Waiting for Stripe webhook confirmation; retrying...',
+            },
+            202,
+            { 'Cache-Control': 'no-store' },
+          );
+        }
         if (!stripeKey || !privKeyPem) {
           return jsonResponse(
-            { ok: false, error: 'Automatic license fulfillment is not configured (set STRIPE_SECRET_KEY and MIP_AUTHORITY_PRIVKEY_PEM).' },
+            { ok: false, error: 'Automatic license fulfillment is not configured (bind MIP_LICENSES + STRIPE_WEBHOOK_SECRET or set STRIPE_SECRET_KEY).' },
             503,
           );
         }
@@ -571,6 +606,9 @@ export function createMipWorkerHandler(
           keyId: env.MIP_AUTHORITY_KEY_ID?.trim() || 'mip-auth-primary',
           privateKeyPem: privKeyPem,
         });
+        if (env.MIP_LICENSES) {
+          await env.MIP_LICENSES.put(`sess:${sessionId}`, JSON.stringify({ sku, license }), { expirationTtl: 604800 });
+        }
         return jsonResponse(
           {
             ok: true,
@@ -633,6 +671,9 @@ export function createMipWorkerHandler(
           keyId: env.MIP_AUTHORITY_KEY_ID?.trim() || 'mip-auth-primary',
           privateKeyPem: privKeyPem,
         });
+        if (env.MIP_LICENSES) {
+          await env.MIP_LICENSES.put(`sess:${obj.id}`, JSON.stringify({ sku, license }), { expirationTtl: 604800 });
+        }
         console.log(
           JSON.stringify({
             event: 'mip_license_issued',
@@ -640,9 +681,10 @@ export function createMipWorkerHandler(
             licenseId: license.payload.licenseId,
             tier: license.payload.tier,
             seats: license.payload.seats,
+            storedInKv: Boolean(env.MIP_LICENSES),
           }),
         );
-        return jsonResponse({ ok: true, fulfilled: true, license }, 200);
+        return jsonResponse({ ok: true, fulfilled: true, storedInKv: Boolean(env.MIP_LICENSES), license }, 200);
       }
 
       if (request.method === 'GET' && path === '/schema/v0.1.json') {

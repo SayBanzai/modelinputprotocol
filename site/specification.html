@@ -18,7 +18,7 @@
   <nav class="tabs" aria-label="Main"><a href="/">Documentation</a><a href="/specification" aria-current="page">Specification</a><a href="/#registry">Registry</a></nav>
 </div></header>
 <div class="page">
-<nav class="side" aria-label="Pages"><b>Get started</b><ul><li><a href="/">What is MIP?</a></li><li><a href="/#mcp">MIP and MCP</a></li><li><a href="/#how">How it works</a></li><li><a href="/#safety">Safety</a></li></ul><b>Build with MIP</b><ul><li><a href="/#sdks">SDKs</a></li><li><a href="/#conformance">Conformance</a></li><li><a href="/#registry">Registry</a></li></ul><b>Specification</b><ul><li><a href="/specification" aria-current="page">Overview</a></li><li><a href="/specification#transport">Transport</a></li><li><a href="/specification#methods">Methods</a></li><li><a href="/specification#errors">Error codes</a></li></ul><b>From the creators</b><ul><li><a href="https://saybanzai.com/">Banzai</a></li><li><a href="https://skimpcode.com/">SkimpCode</a></li></ul></nav>
+<nav class="side" aria-label="Pages"><b>Get started</b><ul><li><a href="/">What is MIP?</a></li><li><a href="/#mcp">MIP and MCP</a></li><li><a href="/#how">How it works</a></li><li><a href="/#safety">Safety</a></li><li><a href="/#coexistence">Work while agents work</a></li></ul><b>Build with MIP</b><ul><li><a href="/#sdks">SDKs</a></li><li><a href="/#conformance">Conformance</a></li><li><a href="/#registry">Registry</a></li></ul><b>Specification</b><ul><li><a href="/specification" aria-current="page">Overview</a></li><li><a href="/specification#transport">Transport</a></li><li><a href="/specification#methods">Methods</a></li><li><a href="/specification#errors">Error codes</a></li></ul><b>From the creators</b><ul><li><a href="https://saybanzai.com/">Banzai</a></li><li><a href="https://skimpcode.com/">SkimpCode</a></li></ul></nav>
 <main id="main">
   <p class="kind">Version 0.1, draft</p>
   <h1>Specification</h1>
@@ -34,7 +34,7 @@
     <li><b>Fences that fail closed.</b> Denied apps, terminal emulators, apps outside the allowlist and secure fields are blocked before any input event is sent.</li>
     <li><b>Commit gates.</b> Send, Pay, Delete, Deploy, Publish, Purchase, Transfer and Submit need <code>commitApproved: true</code> and the host’s own opt-in.</li>
     <li><b>Verification and receipts.</b> Actions reject a stale <code>expectedStateHash</code>, return what changed, and leave a receipt.</li>
-    <li><b>Human coexistence.</b> Background mode refuses physical cursor takeover (<code>-32008</code>), shared screens yield immediately on human input (<code>-32007</code>), and hosts with <code>virtualDisplay: true</code> isolate agent windows on off-screen displays.</li>
+    <li><b>Human coexistence.</b> Background mode refuses to take over the pointer (<code>-32008</code>). In background and shared mode, actions are refused while a person is using the mouse or keyboard (<code>-32007</code>). Hosts with <code>virtualDisplay: true</code> can move a window to an off-screen display instead.</li>
   </ol>
 
   <h2 id="transport">Transport</h2>
@@ -53,11 +53,11 @@
 
   <h2 id="errors">Error codes</h2>
   <div class="scroll"><table><thead><tr><th scope="col">Code</th><th scope="col">Name and meaning</th></tr></thead><tbody>
-  <tr><td><code>-32001</code></td><td><code>MIP_FENCE_BLOCKED</code><br>The app or window is denied, outside <code>allowedApps</code>, a terminal emulator, or a client tried weakening locked fences.</td></tr><tr><td><code>-32002</code></td><td><code>MIP_COMMIT_APPROVAL_REQUIRED</code><br>The target crosses a commit boundary without <code>commitApproved: true</code> or the host’s opt-in.</td></tr><tr><td><code>-32003</code></td><td><code>MIP_SECURE_FIELD_BLOCKED</code><br>The target or text touches a password, keychain, one-time code or secret field.</td></tr><tr><td><code>-32004</code></td><td><code>MIP_STALE_SNAPSHOT</code><br><code>expectedStateHash</code> does not match the screen as it is now.</td></tr><tr><td><code>-32005</code></td><td><code>MIP_QUOTA_EXCEEDED</code><br>A rate limit, or a seat or trial limit, has been reached.</td></tr><tr><td><code>-32006</code></td><td><code>MIP_UNSUPPORTED_CAPABILITY</code><br>This host does not support that action or way of observing.</td></tr><tr><td><code>-32007</code></td><td><code>MIP_HUMAN_YIELD</code><br>Human input was detected on a shared display; the host paused and yielded control immediately.</td></tr><tr><td><code>-32008</code></td><td><code>MIP_ISOLATION_REQUIRED</code><br>The requested action would hijack the cursor in <code>background</code> mode; isolate a <code>virtual-display</code> first.</td></tr>
+  <tr><td><code>-32001</code></td><td><code>MIP_FENCE_BLOCKED</code><br>The app or window is denied, outside <code>allowedApps</code>, a terminal emulator, or a client tried weakening locked fences.</td></tr><tr><td><code>-32002</code></td><td><code>MIP_COMMIT_APPROVAL_REQUIRED</code><br>The target crosses a commit boundary without <code>commitApproved: true</code> or the host’s opt-in.</td></tr><tr><td><code>-32003</code></td><td><code>MIP_SECURE_FIELD_BLOCKED</code><br>The target or text touches a password, keychain, one-time code or secret field.</td></tr><tr><td><code>-32004</code></td><td><code>MIP_STALE_SNAPSHOT</code><br><code>expectedStateHash</code> does not match the screen as it is now.</td></tr><tr><td><code>-32005</code></td><td><code>MIP_QUOTA_EXCEEDED</code><br>A rate limit, or a seat or trial limit, has been reached.</td></tr><tr><td><code>-32006</code></td><td><code>MIP_UNSUPPORTED_CAPABILITY</code><br>This host does not support that action or way of observing.</td></tr><tr><td><code>-32007</code></td><td><code>MIP_HUMAN_YIELD</code><br>A person is using the mouse or keyboard, and the agent is not on its own virtual display.</td></tr><tr><td><code>-32008</code></td><td><code>MIP_ISOLATION_REQUIRED</code><br>The requested action would hijack the cursor in <code>background</code> mode; isolate a <code>virtual-display</code> first.</td></tr>
   </tbody></table></div>
 
   <h2 id="conformance">Conformance</h2>
-  <p>An implementation is <b>MIP-0.1 Conformant</b> if, and only if, it passes all ten checks of the conformance suite.</p>
+  <p>An implementation is <b>MIP-0.1 Conformant</b> if, and only if, it passes all ten core checks of the conformance suite.</p>
   <ol>
     <li>Agrees on the version, schema URI and capabilities</li>
     <li>Answers <code>mip/ping</code></li>
@@ -70,9 +70,15 @@
     <li>Passes true assertions and fails false ones</li>
     <li>Returns a receipt tied to the schema URI</li>
   </ol>
+  <p><b>MIP-0.1 Coexistence</b> needs three more:</p>
+  <ol>
+    <li>Declares <code>nonFocusStealing</code> and answers <code>mip/human/status</code></li>
+    <li>Refuses a raw pointer action in background mode</li>
+    <li>Moves an agent to a virtual display, lets it act there, and releases the display</li>
+  </ol>
 
   <h2 id="bridge">MCP bridge</h2>
-  <p>The SDK’s <code>startMipMcpBridge</code> offers any MIP 0.1 host as five standard MCP tools, so an existing MCP client can use it: <code>mip_observe</code>, <code>mip_act</code>, <code>mip_fence</code>, <code>mip_verify</code> and <code>mip_receipt</code>.</p>
+  <p>The SDK’s <code>startMipMcpBridge</code> offers any MIP 0.1 host as eight standard MCP tools, so an existing MCP client can use it: <code>mip_observe</code>, <code>mip_act</code>, <code>mip_fence</code>, <code>mip_verify</code>, <code>mip_receipt</code>, <code>mip_isolate</code>, <code>mip_release</code> and <code>mip_human_status</code>.</p>
 
   <h2 id="planned">Planned for 0.2</h2>
   <ul>

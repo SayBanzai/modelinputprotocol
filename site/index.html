@@ -18,7 +18,7 @@
   <nav class="tabs" aria-label="Main"><a href="/" aria-current="page">Documentation</a><a href="/specification">Specification</a><a href="/#registry">Registry</a></nav>
 </div></header>
 <div class="page">
-<nav class="side" aria-label="Pages"><b>Get started</b><ul><li><a href="/" aria-current="page">What is MIP?</a></li><li><a href="/#mcp">MIP and MCP</a></li><li><a href="/#how">How it works</a></li><li><a href="/#safety">Safety</a></li></ul><b>Build with MIP</b><ul><li><a href="/#sdks">SDKs</a></li><li><a href="/#conformance">Conformance</a></li><li><a href="/#registry">Registry</a></li></ul><b>Specification</b><ul><li><a href="/specification">Overview</a></li><li><a href="/specification#transport">Transport</a></li><li><a href="/specification#methods">Methods</a></li><li><a href="/specification#errors">Error codes</a></li></ul><b>From the creators</b><ul><li><a href="https://saybanzai.com/">Banzai</a></li><li><a href="https://skimpcode.com/">SkimpCode</a></li></ul></nav>
+<nav class="side" aria-label="Pages"><b>Get started</b><ul><li><a href="/" aria-current="page">What is MIP?</a></li><li><a href="/#mcp">MIP and MCP</a></li><li><a href="/#how">How it works</a></li><li><a href="/#safety">Safety</a></li><li><a href="/#coexistence">Work while agents work</a></li></ul><b>Build with MIP</b><ul><li><a href="/#sdks">SDKs</a></li><li><a href="/#conformance">Conformance</a></li><li><a href="/#registry">Registry</a></li></ul><b>Specification</b><ul><li><a href="/specification">Overview</a></li><li><a href="/specification#transport">Transport</a></li><li><a href="/specification#methods">Methods</a></li><li><a href="/specification#errors">Error codes</a></li></ul><b>From the creators</b><ul><li><a href="https://saybanzai.com/">Banzai</a></li><li><a href="https://skimpcode.com/">SkimpCode</a></li></ul></nav>
 <main id="main">
   <p class="kind">Get started</p>
   <h1>What is the Model Input Protocol (MIP)?</h1>
@@ -33,10 +33,10 @@
 
   <h2 id="enable">What can MIP enable?</h2>
   <ul>
-    <li>Keep working on your computer while agents operate in the background or on an isolated virtual display.</li>
+    <li>You keep using the computer while an agent works on a display of its own.</li>
     <li>An agent fills in a form in an app that has no API.</li>
     <li>It presses a button by name, instead of guessing where it is in a picture.</li>
-    <li>It stops when the screen has changed, or yields immediately when you touch the mouse or keyboard.</li>
+    <li>It stops when the screen has changed, and waits while you use the mouse or keyboard.</li>
     <li>It gets everything ready, and a person decides on Send, Pay or Delete.</li>
   </ul>
 
@@ -96,22 +96,22 @@
   </ol>
 
   <h2 id="safety">Safety is in the host</h2>
-  <p>Words on a screen can try to trick a model, so a prompt is not a safety rule. Every MIP host has to enforce these four in its own code, before anything is clicked or typed.</p>
+  <p>Words on a screen can try to trick a model, so a prompt is not a safety rule. Every MIP host has to enforce these six in its own code, before anything is clicked or typed.</p>
   <dl class="rules">
     <div><dt>Blocked apps stay blocked</dt><dd>Terminals and password managers are off limits by default, and a client cannot loosen that. <code>-32001</code></dd></div>
     <div><dt>Some buttons need a yes</dt><dd>Send, Pay, Delete, Deploy and Publish need approval, and the host has to allow them too. <code>-32002</code></dd></div>
     <div><dt>Secrets are not typed</dt><dd>Password, one-time code and card security fields are refused. <code>-32003</code></dd></div>
     <div><dt>No clicking on old news</dt><dd>An action based on a screen that has since changed is refused. <code>-32004</code></dd></div>
-    <div><dt>Human has right of way</dt><dd>Touch your mouse or keyboard on a shared screen and the host yields immediately. <code>-32007</code></dd></div>
-    <div><dt>No cursor hijacking</dt><dd>In background mode, any action that needs a physical pointer fails closed until the agent isolates a virtual display. <code>-32008</code></dd></div>
+    <div><dt>You go first</dt><dd>While you use the mouse or keyboard, an agent on your screen has to wait. <code>-32007</code></dd></div>
+    <div><dt>Your mouse stays yours</dt><dd>In background mode, an action that would take over the mouse is refused. <code>-32008</code></dd></div>
   </dl>
 
   <h2 id="coexistence">Work while agents work</h2>
-  <p>Old computer-use agents take over your mouse and force you to sit and watch. MIP turns a computer into a shared workspace with three explicit planes:</p>
+  <p>An agent can work in one of three ways, and picks one with <code>mip/session/isolate</code>.</p>
   <ul>
-    <li><b><code>background</code> (default):</b> Semantic accessibility actions only. Zero focus stealing, zero pointer fallback.</li>
-    <li><b><code>virtual-display</code>:</b> Call <code>mip/session/isolate</code> to lease an off-screen display, stage a window there, run full pointer/keyboard workflows at full speed, and restore the window via <code>mip/session/release</code>.</li>
-    <li><b><code>shared</code> with human yield:</b> If an agent runs on your main screen, <code>mip/human/status</code> and <code>-32007</code> enforce instant human priority.</li>
+    <li><b><code>background</code>, the default.</b> The agent presses buttons by name and leaves your mouse alone. It waits while you use the mouse or keyboard.</li>
+    <li><b><code>virtual-display</code>.</b> The agent moves the app’s window to an off-screen display and works there with its own mouse and keyboard, so you can both work at once. <code>mip/session/release</code> puts the window back.</li>
+    <li><b><code>shared</code>.</b> The agent works on your screen and may use the real mouse. It waits while you use the mouse or keyboard.</li>
   </ul>
 
   <h2 id="sdks">SDKs</h2>
@@ -152,7 +152,8 @@ with connect_mip_process(["banzai", "mip"]) as mip:
   <div class="note"><p><b>Coming soon to npm and PyPI.</b> Both packages will be named <code>modelinputprotocol</code>. Until then, the code is <a href="https://github.com/SayBanzai/modelinputprotocol">on GitHub</a>. The <a href="/specification">specification</a> is here now, and so is the JSON Schema: <a href="/schema/v0.1.json">https://modelinputprotocol.org/schema/v0.1.json</a></p></div>
 
   <h2 id="conformance">Conformance</h2>
-  <p>A host may call itself <b>MIP-0.1 Conformant</b> when it passes all ten core checks, and <b>MIP-0.1 Coexistence</b> when it also passes the three human-coexistence checks (human status, background no-hijack <code>-32008</code>, and virtual-display isolation + restore).</p>
+  <p>A host may call itself <b>MIP-0.1 Conformant</b> when it passes all ten core checks. Six make sure it answers correctly. The other four try something it must refuse: an old screen, a password field, an unapproved payment and an app outside its fence.</p>
+  <p>It may add <b>MIP-0.1 Coexistence</b> when it passes three more. It has to say whether a person is active, refuse to take the mouse in background mode, and give an agent its own display and put the window back.</p>
 
   <h2 id="registry">Registry</h2>
   <p>Hosts that pass are listed here and in <a href="/registry.json">registry.json</a>.</p>
@@ -169,7 +170,7 @@ with connect_mip_process(["banzai", "mip"]) as mip:
     <a href="https://skimpcode.com/#banzai"><b>Use it for coding</b>How Banzai works with the agents in SkimpCode</a>
   </div>
 </main>
-<nav class="toc" aria-label="On this page"><b>On this page</b><ul><li><a href="#enable">What can MIP enable?</a></li><li><a href="#mcp">MIP and MCP</a></li><li><a href="#how">How it works</a></li><li><a href="#safety">Safety is in the host</a></li><li><a href="#sdks">SDKs</a></li><li><a href="#conformance">Conformance</a></li><li><a href="#registry">Registry</a></li><li><a href="#more">Learn more</a></li></ul></nav>
+<nav class="toc" aria-label="On this page"><b>On this page</b><ul><li><a href="#enable">What can MIP enable?</a></li><li><a href="#mcp">MIP and MCP</a></li><li><a href="#how">How it works</a></li><li><a href="#safety">Safety is in the host</a></li><li><a href="#coexistence">Work while agents work</a></li><li><a href="#sdks">SDKs</a></li><li><a href="#conformance">Conformance</a></li><li><a href="#registry">Registry</a></li><li><a href="#more">Learn more</a></li></ul></nav>
 </div>
 <footer class="foot"><div>
   <p>MIP was created by the makers of <a href="https://saybanzai.com/">Banzai</a>. It is an independent project, and is not part of or endorsed by the Model Context Protocol project.</p>

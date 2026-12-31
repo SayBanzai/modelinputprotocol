@@ -61,4 +61,4 @@ Servers MUST accept both frames on input and reply using the framing style of ea
 
 ## 6. MCP Interoperability
 
-The reference `@modelinputprotocol/sdk` includes `startMipMcpBridge`, exposing any MIP v0.1 host as five standard MCP tools (`mip_observe`, `mip_act`, `mip_fence`, `mip_verify`, `mip_receipt`) so existing MCP clients (Claude Code, Codex, Cursor, Windsurf, Antigravity) can drive MIP hosts immediately.
+The reference `modelinputprotocol` SDK includes `startMipMcpBridge`, exposing any MIP v0.1 host as eight standard MCP tools (`mip_observe`, `mip_act`, `mip_fence`, `mip_verify`, `mip_receipt`, `mip_isolate`, `mip_release`, `mip_human_status`) so existing MCP clients (Claude Code, Codex, Cursor, Windsurf, Antigravity) can drive MIP hosts immediately.
