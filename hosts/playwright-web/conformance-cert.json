@@ -1,0 +1,47 @@
+{
+  "payload": {
+    "schema": "mip.conformance-cert/v1",
+    "issuer": "Model Input Protocol Authority",
+    "keyId": "mip-auth-5949bcc042f3",
+    "issuedAt": "2026-12-31T09:04:33.516Z",
+    "expiresAt": "2027-12-31T09:04:33.516Z",
+    "protocolVersion": "0.1",
+    "schemaUri": "https://modelinputprotocol.org/schema/v0.1.json",
+    "badge": "MIP-0.1 Conformant",
+    "host": {
+      "name": "MIP Playwright Web Host",
+      "version": "0.1.2",
+      "platform": "darwin"
+    },
+    "capabilities": {
+      "axTree": true,
+      "ocr": false,
+      "pixels": false,
+      "nonFocusStealing": true,
+      "virtualDisplay": true,
+      "humanYield": true,
+      "fences": true,
+      "commitGates": true,
+      "receipts": true,
+      "stateHash": true,
+      "merkleDiff": false
+    },
+    "passed": 10,
+    "failed": 0,
+    "checkIds": [
+      "mip.initialize",
+      "mip.ping",
+      "mip.observe",
+      "mip.act",
+      "mip.stale_snapshot",
+      "mip.secure_field",
+      "mip.commit_gate",
+      "mip.fence_policy",
+      "mip.verify",
+      "mip.receipt"
+    ]
+  },
+  "payloadSha256": "fc9cdd2730adacc676c64d8023f326270e635fcd669969939766d1de14595597",
+  "algorithm": "ed25519",
+  "signatureHex": "e6f7f0a94c16cdb75fa9a8b5e18b73698d30810f71c68c38a6f9d0ae297cab1b1345ed28f79e7c93ddb364db97b3154a998bbbdced1a39ecdec46be6a2ceff04"
+}

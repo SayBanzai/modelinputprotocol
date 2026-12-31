@@ -1,0 +1,44 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "org.modelinputprotocol/mip",
+  "title": "Model Input Protocol (MIP) Bridge",
+  "description": "MCP bridge and Playwright web host for Model Input Protocol (MIP v0.1) UI control and coexistence.",
+  "version": "0.1.2",
+  "websiteUrl": "https://modelinputprotocol.org",
+  "repository": {
+    "url": "https://github.com/SayBanzai/modelinputprotocol",
+    "source": "github"
+  },
+  "packages": [
+    {
+      "registryType": "npm",
+      "identifier": "modelinputprotocol",
+      "version": "0.1.2",
+      "transport": {
+        "type": "stdio"
+      },
+      "packageArguments": [
+        {
+          "type": "positional",
+          "value": "bridge"
+        },
+        {
+          "type": "positional",
+          "value": "--"
+        },
+        {
+          "type": "positional",
+          "value": "npx"
+        },
+        {
+          "type": "positional",
+          "value": "modelinputprotocol"
+        },
+        {
+          "type": "positional",
+          "value": "host-web"
+        }
+      ]
+    }
+  ]
+}

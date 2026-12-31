@@ -35,6 +35,35 @@
       },
       "homepage": "https://modelinputprotocol.com",
       "notes": "Native macOS Ghost Hands / Virtual Display Isolation / Human-Yield Priority / AXUIElement / Weisfeiler-Lehman stateHash / Merkle diff / Ed25519 receipts."
+    },
+    {
+      "rank": 2,
+      "id": "mip-playwright",
+      "name": "MIP Playwright Web Host",
+      "role": "Cross-Platform Browser Host",
+      "version": "0.1.2",
+      "platforms": ["darwin", "linux", "win32"],
+      "badge": "MIP-0.1 Conformant",
+      "conformanceScore": "10/10",
+      "coexistenceBadge": "MIP-0.1 Coexistence",
+      "coexistenceScore": "3/3",
+      "nativeCommand": ["npx", "modelinputprotocol", "host-web"],
+      "mcpBridgeCommand": ["npx", "modelinputprotocol", "bridge", "--", "npx", "modelinputprotocol", "host-web"],
+      "capabilities": {
+        "axTree": true,
+        "ocr": false,
+        "pixels": false,
+        "nonFocusStealing": true,
+        "virtualDisplay": true,
+        "humanYield": true,
+        "fences": true,
+        "commitGates": true,
+        "receipts": true,
+        "stateHash": true,
+        "merkleDiff": false
+      },
+      "homepage": "https://github.com/SayBanzai/modelinputprotocol/tree/main/hosts/playwright-web",
+      "notes": "Standalone cross-platform Chromium/Playwright DOM accessibility MIP v0.1 host with isolated BrowserContext coexistence and SHA-256 DOM stateHash."
     }
   ]
 }

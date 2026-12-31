@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Model Input Protocol (MIP v0.1) Standalone CLI (`npx @modelinputprotocol/sdk` / `mip`).
+ * Model Input Protocol (MIP v0.1) Standalone CLI (`npx modelinputprotocol` / `mip`).
  *
  * Zero external dependencies. Runs directly against the compiled `dist/index.js` output.
  *
@@ -10,9 +10,11 @@
  *   mip verify-cert <cert.json> --pubkey <pub.pem>
  *   mip keygen [--out <dir>] [--prefix <id>]
  *   mip bridge [--framed] -- <host-command> [args...]
+ *   mip host-web [--url <url>] [--cdp <ws>] [--headed] [--allow-commits]
  *   mip schema
  *   mip registry
  */
+import { spawn } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -34,7 +36,7 @@ const sub = argv[0] ?? '--help';
 function printHelp() {
   process.stdout.write(
     [
-      'Model Input Protocol (MIP v0.1) CLI — @modelinputprotocol/sdk',
+      'Model Input Protocol (MIP v0.1) CLI — modelinputprotocol',
       'Schema: https://modelinputprotocol.org/schema/v0.1.json',
       '',
       'Usage:',
@@ -43,6 +45,7 @@ function printHelp() {
       '  mip verify-cert <cert.json> --pubkey <pub.pem>                           Verify an Ed25519 conformance certificate offline',
       '  mip keygen [--out <dir>] [--prefix <name>]                               Generate an Ed25519 certification authority keypair',
       '  mip bridge [--framed] -- <cmd> [args...]                                 Bridge any MIP v0.1 host as an MCP server',
+      '  mip host-web [--url <url>] [--cdp <url>] [--headed] [--allow-commits]    Run Playwright Chromium MIP v0.1 web host',
       '  mip schema                                                               Print JSON Schema v0.1',
       '  mip registry                                                             Print Conformant Hosts Registry JSON',
       '',
@@ -164,6 +167,16 @@ if (sub === 'conformance') {
   } finally {
     await client.close();
   }
+}
+
+if (sub === 'host-web') {
+  const hostPath = join(pkgRoot, 'hosts', 'playwright-web', 'host.mjs');
+  const child = spawn(process.execPath, [hostPath, ...argv.slice(1)], { stdio: 'inherit' });
+  const exitCode = await new Promise((resolveExit) => {
+    child.on('exit', (code) => resolveExit(code ?? 0));
+    child.on('error', () => resolveExit(1));
+  });
+  process.exit(exitCode);
 }
 
 if (sub === 'bridge') {

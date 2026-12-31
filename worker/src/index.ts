@@ -211,6 +211,27 @@ function pemToDer(pem: string, label: 'PUBLIC KEY' | 'PRIVATE KEY'): Uint8Array<
   return out;
 }
 
+function bytesToPemChunk(bytes: Uint8Array): string {
+  let out = '';
+  for (let i = 0; i < bytes.length; i += 3) {
+    const b0 = bytes[i]!;
+    const b1 = i + 1 < bytes.length ? bytes[i + 1]! : 0;
+    const b2 = i + 2 < bytes.length ? bytes[i + 2]! : 0;
+    const triple = (b0 << 16) | (b1 << 8) | b2;
+    out += PEM_ALPHABET[(triple >> 18) & 0x3f];
+    out += PEM_ALPHABET[(triple >> 12) & 0x3f];
+    out += i + 1 < bytes.length ? PEM_ALPHABET[(triple >> 6) & 0x3f] : '=';
+    out += i + 2 < bytes.length ? PEM_ALPHABET[triple & 0x3f] : '=';
+  }
+  return out;
+}
+
+function ed25519SpkiToRawEncoded(publicKeyPem: string): string {
+  const der = pemToDer(publicKeyPem, 'PUBLIC KEY');
+  if (der.length < 32) throw new Error('Invalid Ed25519 SPKI key.');
+  return bytesToPemChunk(der.slice(der.length - 32));
+}
+
 async function readBoundedText(request: Request): Promise<string> {
   const contentLen = Number(request.headers.get('content-length') ?? '0');
   if (contentLen > MAX_POST_BYTES) throw new Error('Payload too large.');
@@ -589,7 +610,7 @@ export function createMipWorkerHandler(
         if (!stripeRes.ok) {
           return jsonResponse({ ok: false, error: session.error?.message ?? `Stripe lookup failed (${stripeRes.status}).` }, 502);
         }
-        if (session.payment_status !== 'paid' || session.status !== 'complete') {
+        if ((session.payment_status !== 'paid' && session.payment_status !== 'no_payment_required') || session.status !== 'complete') {
           return jsonResponse(
             { ok: false, error: `Checkout session not paid (status=${String(session.status)}, payment_status=${String(session.payment_status)}).` },
             402,
@@ -657,7 +678,7 @@ export function createMipWorkerHandler(
           return jsonResponse({ ok: true, ignored: true, type: event.type ?? 'unknown' }, 200);
         }
         const obj = event.data?.object;
-        if (!obj?.id || obj.payment_status !== 'paid') {
+        if (!obj?.id || (obj.payment_status !== 'paid' && obj.payment_status !== 'no_payment_required')) {
           return jsonResponse({ ok: true, ignored: true, reason: 'Session not paid.' }, 200);
         }
         const sku = (obj.metadata?.mip_sku ?? 'banzai_pro') as MipCheckoutSku;
@@ -685,6 +706,26 @@ export function createMipWorkerHandler(
           }),
         );
         return jsonResponse({ ok: true, fulfilled: true, storedInKv: Boolean(env.MIP_LICENSES), license }, 200);
+      }
+
+      if (request.method === 'GET' && path === '/.well-known/mcp-registry-auth') {
+        const pubkey = env.MIP_AUTHORITY_PUBKEY_PEM?.trim();
+        if (!pubkey) {
+          return new Response('MCP registry auth key not configured.\n', { status: 404, headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
+        }
+        try {
+          const encoded = ed25519SpkiToRawEncoded(pubkey);
+          return new Response(`v=MCPv1; k=ed25519; p=${encoded}\n`, {
+            status: 200,
+            headers: {
+              'Content-Type': 'text/plain; charset=utf-8',
+              'Cache-Control': 'public, max-age=300',
+              ...BASE_HEADERS,
+            },
+          });
+        } catch {
+          return new Response('Invalid authority public key.\n', { status: 500, headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
+        }
       }
 
       if (request.method === 'GET' && path === '/schema/v0.1.json') {
