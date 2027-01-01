@@ -20,6 +20,14 @@ import https from 'node:https';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createMipServer, MIP_ERRORS, MipProtocolError } from '../../dist/index.js';
+import {
+  assertActivationAllowed,
+  assertSelectChosen,
+  assertTargetResolved,
+  chooseSelectOption,
+  collectActivationLabels,
+  pageTextLine,
+} from '../web-shared.mjs';
 
 const argv = process.argv.slice(2);
 const flagValue = (name) => {
@@ -955,7 +963,18 @@ const SNAPSHOT_DOM_FN = () => `(() => {
     el.setAttribute('data-mip-id', String(id));
     const x = Math.round(rect.left + rect.width / 2);
     const y = Math.round(rect.top + rect.height / 2);
-    const value = (tag === 'input' || tag === 'textarea') && !secure ? String(el.value || '') : '';
+    const ariaChecked = el.getAttribute('aria-checked');
+      const value = secure
+        ? ''
+        : inputType === 'checkbox' || inputType === 'radio'
+          ? (el.checked ? 'checked' : 'unchecked')
+          : ariaChecked
+            ? (ariaChecked === 'true' ? 'checked' : ariaChecked === 'mixed' ? 'mixed' : 'unchecked')
+            : tag === 'select'
+              ? Array.from(el.selectedOptions).map((o) => cleanText(o.text)).join(', ')
+              : tag === 'input' || tag === 'textarea'
+                ? String(el.value || '')
+                : '';
     const href = tag === 'a' ? (el.getAttribute('href') || '') : '';
     controls.push({ id, role, label, hasExplicitLabel: Boolean(explicitLabel), x, y, value, secure, href });
   }
@@ -1010,7 +1029,7 @@ const SNAPSHOT_DOM_FN = () => `(() => {
     }
   }
 
-  const bodyText = cleanText(document.body ? document.body.innerText : '').slice(0, 4000);
+  const bodyText = cleanText(document.body ? document.body.innerText : '').slice(0, 200000);
   return {
     url: location.href,
     width: window.innerWidth,
@@ -1095,7 +1114,7 @@ async function snapshotCdp(session, maxItems = 60) {
   const fullControlLines = domData.controls.map(formatControlLine);
   const fullReadoutLines = domData.readouts.map((r) => `[doc] ${r.kind} "${r.text.replace(/"/g, "'")}"`);
   const axSignature = axSigParts.slice(0, 120).join('|');
-  const hashInput = `${domData.url}\n${fullControlLines.join('\n')}\n${fullReadoutLines.join('\n')}\n${domData.bodyText}\n${axSignature}`;
+  const hashInput = `${domData.url}\n${fullControlLines.join('\n')}\n${fullReadoutLines.join('\n')}\n${domData.bodyText.slice(0, 4000)}\n${axSignature}`;
   const stateHash = `cdp:${createHash('sha256').update(hashInput).digest('hex').slice(0, 16)}`;
 
   // Returned slice prioritizes interactive controls first (capped to maxItems), then appends compact page readouts (< 4.5 KB total).
@@ -1122,6 +1141,8 @@ async function snapshotCdp(session, maxItems = 60) {
     sliceLines.push(line);
     sliceBytes = nextBytes;
   }
+  const pageLine = pageTextLine(domData.bodyText, MAX_SLICE_BYTES - sliceBytes);
+  if (pageLine) sliceLines.push(pageLine);
 
   return {
     bundleId: deriveBundleId(domData.url),
@@ -1130,6 +1151,7 @@ async function snapshotCdp(session, maxItems = 60) {
     controls: domData.controls,
     targetCount: emittedControls,
     slice: sliceLines.join('\n'),
+    fullText: [...fullControlLines, ...fullReadoutLines, `[page] ${domData.bodyText}`].join('\n'),
     stateHash,
     axNodeCount: axNodes.length,
   };
@@ -1465,7 +1487,7 @@ async function disposeOnce() {
 const driver = {
   host: {
     name: 'MIP CDP Web Host',
-    version: '0.1.4',
+    version: '0.1.5',
     platform: process.platform,
   },
   capabilities: {
@@ -1502,6 +1524,7 @@ const driver = {
       stateHash: snap.stateHash,
       targetCount: snap.targetCount,
       slice: snap.slice,
+      fullText: snap.fullText,
       elapsedMs: Math.max(0.1, Math.round((performance.now() - started) * 10) / 10),
     };
   },
@@ -1522,6 +1545,7 @@ const driver = {
         null;
     }
 
+    assertTargetResolved(target, params);
     if (target && (target.secure || target.role === 'securetextfield')) {
       throw new MipProtocolError(
         MIP_ERRORS.SECURE_FIELD_BLOCKED,
@@ -1532,7 +1556,7 @@ const driver = {
 
     const coord = params.coordinate;
     const toCoord = params.toCoordinate;
-    const isTextAction = params.action === 'type' || params.action === 'key';
+    const isTextAction = params.action === 'type' || params.action === 'set_value' || params.action === 'key';
     const safety = await inspectInteractionSafety(session.sessionId, {
       targetId: target ? target.id : null,
       coord: coord ?? null,
@@ -1547,40 +1571,48 @@ const driver = {
 
     const targetCenter = target ? await resolveTargetCenter(session.sessionId, target.id) : null;
     const point = targetCenter ?? (Array.isArray(coord) && coord.length === 2 ? coord : null);
-    const expectsNavigation =
-      (params.action === 'click' || params.action === 'double_click') &&
-      Boolean(target?.href && !target.href.trim().startsWith('#'));
 
-    const clickWithOptionalNav = async (runClick) => {
-      if (!expectsNavigation) {
-        await runClick();
-        return;
-      }
-      // Listen for Page.frameRequestedNavigation / Page.frameStartedLoading immediately;
-      // if Chrome starts navigating, wait up to 5s for Page.domContentEventFired, otherwise
-      // return quickly for SPA preventDefault() clicks (150ms detection window).
+    // Any click or Enter can navigate (links, form submits, router code). Wait briefly for a
+    // navigation to start, and if one does, for the new document, so the post state is the real one.
+    const runAndSettle = async (run) => {
       const navStarted = Promise.race([
-        cdp.waitForEvent('Page.frameRequestedNavigation', session.sessionId, 150).then(() => true),
-        cdp.waitForEvent('Page.frameStartedLoading', session.sessionId, 150).then(() => true),
+        cdp.waitForEvent('Page.frameRequestedNavigation', session.sessionId, 200).then(() => true),
+        cdp.waitForEvent('Page.frameStartedLoading', session.sessionId, 200).then(() => true),
       ]).catch(() => false);
       const domReady = cdp.waitForEvent('Page.domContentEventFired', session.sessionId, 5_000).catch(() => undefined);
-      await runClick();
-      const didStartNav = await navStarted;
-      if (didStartNav) {
-        await domReady;
-      }
+      await run();
+      if (await navStarted) await domReady;
     };
 
+    // Gate on what would really be activated, whatever the client called it.
+    const gate = async (probe) =>
+      assertActivationAllowed(await evalInSession(session.sessionId, `(${collectActivationLabels})(${JSON.stringify(probe)})`), {
+        params,
+        allowCommitActions,
+        bundleId: pre.bundleId,
+      });
+    const pressEnter = async () => {
+      await gate({ key: 'Enter' });
+      await runAndSettle(() => dispatchKey(session.sessionId, 'Enter'));
+    };
+    if (['click', 'double_click', 'right_click'].includes(params.action) && (target || coord)) {
+      await gate({ targetId: target?.id ?? null, point: targetCenter ?? coord ?? null });
+    }
+    if (params.action === 'drag' && toCoord) await gate({ point: toCoord });
+
     switch (params.action) {
+      case 'open_url':
+        await navigateSession(session.sessionId, params.url ?? params.text);
+        break;
       case 'click':
         if (!point) throw new MipProtocolError(MIP_ERRORS.INVALID_PARAMS, 'click requires targetId, targetLabel, or coordinate.');
-        await clickWithOptionalNav(() =>
+        await runAndSettle(() =>
           dispatchClick(session.sessionId, point[0], point[1], { button: 'left', clickCount: 1 }),
         );
         break;
       case 'double_click':
         if (!point) throw new MipProtocolError(MIP_ERRORS.INVALID_PARAMS, 'double_click requires target or coordinate.');
-        await clickWithOptionalNav(() =>
+        await runAndSettle(() =>
           dispatchClick(session.sessionId, point[0], point[1], { button: 'left', clickCount: 2 }),
         );
         break;
@@ -1588,9 +1620,15 @@ const driver = {
         if (!point) throw new MipProtocolError(MIP_ERRORS.INVALID_PARAMS, 'right_click requires target or coordinate.');
         await dispatchClick(session.sessionId, point[0], point[1], { button: 'right', clickCount: 1 });
         break;
+      case 'set_value':
       case 'type': {
-        const text = String(params.text ?? '');
+        const text = String(params.text ?? params.value ?? '');
         if (!text) throw new MipProtocolError(MIP_ERRORS.INVALID_PARAMS, 'type requires non-empty text.');
+        const select = target ? await evalInSession(session.sessionId, `(${chooseSelectOption})(${JSON.stringify({ targetId: target.id, text })})`) : null;
+        if (select?.isSelect) {
+          assertSelectChosen(select, target.label);
+          break;
+        }
         if (target) {
           await evalInSession(
             session.sessionId,
@@ -1608,12 +1646,17 @@ const driver = {
         const afterFocus = await inspectInteractionSafety(session.sessionId, { checkActive: true });
         assertSafeInteraction(afterFocus);
         await cdp.send('Input.insertText', { text }, session.sessionId);
+        if (params.submitEnter) await pressEnter();
         break;
       }
       case 'key': {
-        const key = String(params.text ?? '');
+        const key = String(params.text ?? params.shortcut ?? '');
         if (!key) throw new MipProtocolError(MIP_ERRORS.INVALID_PARAMS, 'key requires text.');
-        await dispatchKey(session.sessionId, key);
+        if (/enter$/i.test(key)) await pressEnter();
+        else {
+          if (/^(space| )$/i.test(key)) await gate({ key: 'Space' });
+          await dispatchKey(session.sessionId, key);
+        }
         break;
       }
       case 'scroll': {

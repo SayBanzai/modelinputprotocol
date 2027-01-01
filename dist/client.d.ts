@@ -1,5 +1,5 @@
 import type { Readable, Writable } from 'node:stream';
-import { type MipActParams, type MipActResult, type MipClientInfo, type MipFencePatch, type MipFencePolicy, type MipHumanStatusResult, type MipInitializeResult, type MipIsolateParams, type MipIsolateResult, type MipObserveParams, type MipObserveResult, type MipReceiptParams, type MipReceiptResult, type MipReleaseParams, type MipReleaseResult, type MipVerifyParams, type MipVerifyResult } from './types.ts';
+import { type MipActParams, type MipActResult, type MipBatchParams, type MipBatchResult, type MipClientInfo, type MipFencePatch, type MipFencePolicy, type MipHumanStatusResult, type MipInitializeResult, type MipIsolateParams, type MipIsolateResult, type MipObserveParams, type MipObserveResult, type MipReceiptParams, type MipReceiptResult, type MipReleaseParams, type MipReleaseResult, type MipVerifyParams, type MipVerifyResult } from './types.ts';
 export interface MipClientOptions {
     readonly input: Readable;
     readonly output: Writable;
@@ -26,6 +26,7 @@ export declare class MipClient {
     }>;
     observe(params?: MipObserveParams): Promise<MipObserveResult>;
     act(params: MipActParams): Promise<MipActResult>;
+    batch(params: MipBatchParams): Promise<MipBatchResult>;
     getFence(): Promise<MipFencePolicy>;
     setFence(patch: MipFencePatch): Promise<MipFencePolicy>;
     verify(params: MipVerifyParams): Promise<MipVerifyResult>;

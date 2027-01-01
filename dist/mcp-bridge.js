@@ -17,17 +17,39 @@ const MCP_TOOLS = [
     },
     {
         name: 'mip_act',
-        description: 'Model Input Protocol (MIP v0.1) fail-closed pointer/keyboard action with app fences, terminal protection, secure-field blocking, stale-snapshot checks, coexistence guards, and commit-boundary gates.',
+        description: 'Model Input Protocol (MIP v0.1) fail-closed pointer/keyboard/navigation action (or pipelined multi-step batch via "steps") with app fences, terminal protection, secure-field blocking, stale-snapshot checks, coexistence guards, and commit-boundary gates.',
         inputSchema: {
             type: 'object',
-            required: ['action'],
             properties: {
-                action: { type: 'string', enum: ['click', 'double_click', 'right_click', 'type', 'key', 'scroll', 'drag', 'focus'] },
+                action: {
+                    type: 'string',
+                    enum: [
+                        'click',
+                        'double_click',
+                        'right_click',
+                        'type',
+                        'key',
+                        'scroll',
+                        'drag',
+                        'focus',
+                        'open_url',
+                        'open_app',
+                        'set_value',
+                        'menu_click',
+                    ],
+                },
                 targetId: { type: 'number' },
                 targetLabel: { type: 'string' },
                 coordinate: { type: 'array', items: { type: 'number' }, minItems: 2, maxItems: 2 },
                 toCoordinate: { type: 'array', items: { type: 'number' }, minItems: 2, maxItems: 2 },
                 text: { type: 'string' },
+                value: { type: 'string' },
+                submitEnter: { type: 'boolean' },
+                shortcut: { type: 'string' },
+                url: { type: 'string' },
+                app: { type: 'string' },
+                bundleId: { type: 'string' },
+                windowSlot: { type: 'string', enum: ['hero', 'left', 'right'] },
                 deltaX: { type: 'number' },
                 deltaY: { type: 'number' },
                 preferSemantic: { type: 'boolean' },
@@ -36,6 +58,9 @@ const MCP_TOOLS = [
                 commitApproved: { type: 'boolean' },
                 expectedStateHash: { type: 'string' },
                 displayId: { type: 'number' },
+                steps: { type: 'array', items: { type: 'object' } },
+                stopOnError: { type: 'boolean' },
+                verify: { type: 'object' },
             },
         },
     },
@@ -58,14 +83,18 @@ const MCP_TOOLS = [
     },
     {
         name: 'mip_verify',
-        description: 'Deterministically verify current UI state against expectedStateHash, changedFromHash, containsText, absentText, or bundleId.',
+        description: 'Deterministically verify current UI state against expectedStateHash, changedFromHash, containsText, containsTextInsensitive, absentText, hasControl, absentControl, mediaPlaying, or bundleId.',
         inputSchema: {
             type: 'object',
             properties: {
                 expectedStateHash: { type: 'string' },
                 changedFromHash: { type: 'string' },
                 containsText: { type: 'string' },
+                containsTextInsensitive: { type: 'string' },
                 absentText: { type: 'string' },
+                hasControl: { type: 'string' },
+                absentControl: { type: 'string' },
+                mediaPlaying: { type: 'boolean' },
                 bundleId: { type: 'string' },
                 displayId: { type: 'number' },
             },
@@ -258,8 +287,11 @@ export function startMipMcpBridge(options) {
                     let data;
                     if (name === 'mip_observe')
                         data = await mipClient.observe(args);
-                    else if (name === 'mip_act')
-                        data = await mipClient.act(args);
+                    else if (name === 'mip_act') {
+                        data = Array.isArray(args.steps)
+                            ? await mipClient.batch(args)
+                            : await mipClient.act(args);
+                    }
                     else if (name === 'mip_fence') {
                         const op = args.op;
                         if (op === undefined || op === 'get') {

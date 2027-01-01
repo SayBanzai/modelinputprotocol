@@ -193,8 +193,8 @@ def _mcp_rpc(
 
 class MipPythonProtocolTests(unittest.TestCase):
     def test_version_and_bundled_schema_and_registry_match_canonical_files(self) -> None:
-        self.assertEqual(__version__, "0.1.2")
-        self.assertEqual(MIP_SDK_VERSION, "0.1.2")
+        self.assertEqual(__version__, "0.1.5")
+        self.assertEqual(MIP_SDK_VERSION, "0.1.5")
 
         canonical_schema = (REPO_ROOT / "packages" / "mip" / "schema" / "v0.1.json").read_text(encoding="utf-8")
         site_schema = (REPO_ROOT / "packages" / "mip" / "site" / "schema" / "v0.1.json").read_text(encoding="utf-8")
@@ -390,7 +390,7 @@ class MipPythonProtocolTests(unittest.TestCase):
                 check=False,
             )
             self.assertEqual(ver_proc.returncode, 0, msg=ver_proc.stderr)
-            self.assertIn("0.1.2", ver_proc.stdout)
+            self.assertIn("0.1.5", ver_proc.stdout)
 
             # conformance --coexistence --framed (JSON)
             coex_proc = subprocess.run(
@@ -483,7 +483,7 @@ class MipPythonProtocolTests(unittest.TestCase):
                         )
                         assert init is not None
                         self.assertEqual(init["result"]["serverInfo"]["name"], "mip-mcp-bridge")
-                        self.assertEqual(init["result"]["serverInfo"]["version"], "0.1.2")
+                        self.assertEqual(init["result"]["serverInfo"]["version"], "0.1.5")
                         self.assertEqual(init["result"]["serverInfo"]["mipSchemaUri"], MIP_SCHEMA_URI)
 
                         # Notification produces no response

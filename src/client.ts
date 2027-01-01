@@ -10,6 +10,8 @@ import {
   MipProtocolError,
   type MipActParams,
   type MipActResult,
+  type MipBatchParams,
+  type MipBatchResult,
   type MipClientInfo,
   type MipFencePatch,
   type MipFencePolicy,
@@ -131,6 +133,10 @@ export class MipClient {
 
   act(params: MipActParams): Promise<MipActResult> {
     return this.request<MipActResult>('mip/act', params as unknown as Record<string, unknown>);
+  }
+
+  batch(params: MipBatchParams): Promise<MipBatchResult> {
+    return this.request<MipBatchResult>('mip/batch', params as unknown as Record<string, unknown>);
   }
 
   getFence(): Promise<MipFencePolicy> {

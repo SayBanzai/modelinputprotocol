@@ -19,6 +19,7 @@
         "mip/ping",
         "mip/observe",
         "mip/act",
+        "mip/batch",
         "mip/fence/get",
         "mip/fence/set",
         "mip/verify",
@@ -170,7 +171,20 @@
       "properties": {
         "action": {
           "type": "string",
-          "enum": ["click", "double_click", "right_click", "type", "key", "scroll", "drag", "focus"]
+          "enum": [
+            "click",
+            "double_click",
+            "right_click",
+            "type",
+            "key",
+            "scroll",
+            "drag",
+            "focus",
+            "open_url",
+            "open_app",
+            "set_value",
+            "menu_click"
+          ]
         },
         "targetId": { "type": "integer", "minimum": 0 },
         "targetLabel": { "type": "string" },
@@ -187,6 +201,13 @@
           "maxItems": 2
         },
         "text": { "type": "string" },
+        "value": { "type": "string" },
+        "submitEnter": { "type": "boolean" },
+        "shortcut": { "type": "string" },
+        "url": { "type": "string" },
+        "app": { "type": "string" },
+        "bundleId": { "type": "string" },
+        "windowSlot": { "type": "string", "enum": ["hero", "left", "right"] },
         "deltaX": { "type": "number" },
         "deltaY": { "type": "number" },
         "preferSemantic": { "type": "boolean" },
@@ -247,9 +268,40 @@
         "expectedStateHash": { "type": "string" },
         "changedFromHash": { "type": "string" },
         "containsText": { "type": "string" },
+        "containsTextInsensitive": { "type": "string" },
         "absentText": { "type": "string" },
+        "hasControl": { "type": "string" },
+        "absentControl": { "type": "string" },
+        "mediaPlaying": { "type": "boolean" },
         "bundleId": { "type": "string" },
         "displayId": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "BatchRequest": {
+      "type": "object",
+      "required": ["steps"],
+      "properties": {
+        "steps": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 20,
+          "items": { "$ref": "#/$defs/ActRequest" }
+        },
+        "stopOnError": { "type": "boolean", "default": true },
+        "verify": { "$ref": "#/$defs/VerifyRequest" }
+      }
+    },
+    "BatchResult": {
+      "type": "object",
+      "required": ["ok", "completed", "total", "results", "lastStateHash", "elapsedMs"],
+      "properties": {
+        "ok": { "type": "boolean" },
+        "completed": { "type": "integer", "minimum": 0 },
+        "total": { "type": "integer", "minimum": 1 },
+        "results": { "type": "array", "items": { "$ref": "#/$defs/ActResult" } },
+        "verify": { "$ref": "#/$defs/VerifyResult" },
+        "lastStateHash": { "type": ["string", "null"] },
+        "elapsedMs": { "type": "number", "minimum": 0 }
       }
     },
     "VerifyResult": {

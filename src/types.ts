@@ -118,6 +118,8 @@ export interface MipObserveResult {
   readonly stateHash: string | null;
   readonly targetCount: number;
   readonly slice: string;
+  /** Host-side only: everything seen, uncapped. Used for verify and gates, never sent to the client. */
+  readonly fullText?: string;
   readonly delta?: string;
   readonly elapsedMs: number;
 }
@@ -130,7 +132,13 @@ export type MipActionKind =
   | 'key'
   | 'scroll'
   | 'drag'
-  | 'focus';
+  | 'focus'
+  | 'open_url'
+  | 'open_app'
+  | 'set_value'
+  | 'menu_click';
+
+export type MipWindowSlot = 'hero' | 'left' | 'right';
 
 export interface MipActParams {
   readonly action: MipActionKind;
@@ -139,6 +147,13 @@ export interface MipActParams {
   readonly coordinate?: readonly [number, number];
   readonly toCoordinate?: readonly [number, number];
   readonly text?: string;
+  readonly value?: string;
+  readonly submitEnter?: boolean;
+  readonly shortcut?: string;
+  readonly url?: string;
+  readonly app?: string;
+  readonly bundleId?: string;
+  readonly windowSlot?: MipWindowSlot;
   readonly deltaX?: number;
   readonly deltaY?: number;
   readonly preferSemantic?: boolean;
@@ -228,9 +243,29 @@ export interface MipVerifyParams {
   readonly expectedStateHash?: string;
   readonly changedFromHash?: string;
   readonly containsText?: string;
+  readonly containsTextInsensitive?: string;
   readonly absentText?: string;
+  readonly hasControl?: string;
+  readonly absentControl?: string;
+  readonly mediaPlaying?: boolean;
   readonly bundleId?: string;
   readonly displayId?: number;
+}
+
+export interface MipBatchParams {
+  readonly steps: readonly MipActParams[];
+  readonly stopOnError?: boolean;
+  readonly verify?: MipVerifyParams;
+}
+
+export interface MipBatchResult {
+  readonly ok: boolean;
+  readonly completed: number;
+  readonly total: number;
+  readonly results: readonly MipActResult[];
+  readonly verify?: MipVerifyResult;
+  readonly lastStateHash: string | null;
+  readonly elapsedMs: number;
 }
 
 export interface MipVerifyResult {

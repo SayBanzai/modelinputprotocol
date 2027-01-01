@@ -12,6 +12,14 @@
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { createMipServer, MIP_ERRORS, MipProtocolError } from '../../dist/index.js';
+import {
+  assertActivationAllowed,
+  assertSelectChosen,
+  assertTargetResolved,
+  chooseSelectOption,
+  collectActivationLabels,
+  pageTextLine,
+} from '../web-shared.mjs';
 
 const argv = process.argv.slice(2);
 const flagValue = (name) => {
@@ -328,7 +336,18 @@ async function snapshotDom(page, maxItems = 60) {
       el.setAttribute('data-mip-id', String(id));
       const x = Math.round(rect.left + rect.width / 2);
       const y = Math.round(rect.top + rect.height / 2);
-      const value = (tag === 'input' || tag === 'textarea') && !secure ? String(el.value || '') : '';
+      const ariaChecked = el.getAttribute('aria-checked');
+      const value = secure
+        ? ''
+        : inputType === 'checkbox' || inputType === 'radio'
+          ? (el.checked ? 'checked' : 'unchecked')
+          : ariaChecked
+            ? (ariaChecked === 'true' ? 'checked' : ariaChecked === 'mixed' ? 'mixed' : 'unchecked')
+            : tag === 'select'
+              ? Array.from(el.selectedOptions).map((o) => cleanText(o.text)).join(', ')
+              : tag === 'input' || tag === 'textarea'
+                ? String(el.value || '')
+                : '';
       const href = tag === 'a' ? (el.getAttribute('href') || '') : '';
       controls.push({ id, role, label, x, y, value, secure, href });
     }
@@ -384,7 +403,7 @@ async function snapshotDom(page, maxItems = 60) {
     }
 
     // Build non-secret bodyText for canonical stateHash (strip secure field values; innerText doesn't expose input.value).
-    const bodyText = cleanText(document.body?.innerText || '').slice(0, 4000);
+    const bodyText = cleanText(document.body?.innerText || '').slice(0, 200000);
     return {
       url: location.href,
       width: window.innerWidth,
@@ -403,7 +422,7 @@ async function snapshotDom(page, maxItems = 60) {
   // Canonical stateHash uses the FULL visible DOM/control snapshot (independent of maxItems).
   const fullControlLines = data.controls.map(formatControlLine);
   const fullReadoutLines = data.readouts.map((r) => `[doc] ${r.kind} "${r.text.replace(/"/g, "'")}"`);
-  const hashInput = `${data.url}\n${fullControlLines.join('\n')}\n${fullReadoutLines.join('\n')}\n${data.bodyText}`;
+  const hashInput = `${data.url}\n${fullControlLines.join('\n')}\n${fullReadoutLines.join('\n')}\n${data.bodyText.slice(0, 4000)}`;
   const stateHash = `dom:${createHash('sha256').update(hashInput).digest('hex').slice(0, 16)}`;
 
   // Returned slice prioritizes interactive controls first (capped to maxItems), then appends compact page readouts (< 4.5 KB total).
@@ -430,6 +449,8 @@ async function snapshotDom(page, maxItems = 60) {
     sliceLines.push(line);
     sliceBytes = nextBytes;
   }
+  const pageLine = pageTextLine(data.bodyText, MAX_SLICE_BYTES - sliceBytes);
+  if (pageLine) sliceLines.push(pageLine);
 
   return {
     bundleId: deriveBundleId(data.url),
@@ -438,6 +459,7 @@ async function snapshotDom(page, maxItems = 60) {
     controls: data.controls,
     targetCount: emittedControls,
     slice: sliceLines.join('\n'),
+    fullText: [...fullControlLines, ...fullReadoutLines, `[page] ${data.bodyText}`].join('\n'),
     stateHash,
   };
 }
@@ -697,7 +719,7 @@ async function disposeOnce() {
 const driver = {
   host: {
     name: 'MIP Playwright Web Host',
-    version: '0.1.4',
+    version: '0.1.5',
     platform: process.platform,
   },
   capabilities: {
@@ -734,6 +756,7 @@ const driver = {
       stateHash: snap.stateHash,
       targetCount: snap.targetCount,
       slice: snap.slice,
+      fullText: snap.fullText,
       elapsedMs: Math.max(0.1, Math.round((performance.now() - started) * 10) / 10),
     };
   },
@@ -754,6 +777,7 @@ const driver = {
         null;
     }
 
+    assertTargetResolved(target, params);
     if (target && (target.secure || target.role === 'securetextfield')) {
       throw new MipProtocolError(
         MIP_ERRORS.SECURE_FIELD_BLOCKED,
@@ -764,7 +788,7 @@ const driver = {
 
     const coord = params.coordinate;
     const toCoord = params.toCoordinate;
-    const isTextAction = params.action === 'type' || params.action === 'key';
+    const isTextAction = params.action === 'type' || params.action === 'set_value' || params.action === 'key';
     const safety = await inspectInteractionSafety(page, {
       targetId: target ? target.id : null,
       coord: coord ?? null,
@@ -778,28 +802,52 @@ const driver = {
     }
 
     const locator = target ? page.locator(`[data-mip-id="${target.id}"]`).first() : null;
-    const expectsNavigation =
-      (params.action === 'click' || params.action === 'double_click') &&
-      Boolean(target?.href && !target.href.trim().startsWith('#'));
 
-    const clickWithOptionalNav = async (runClick) => {
-      if (!expectsNavigation) {
-        await runClick();
-        return;
+    // Any click or Enter can navigate (links, form submits, router code). Wait briefly for a
+    // navigation to start, and if one does, for the new document, so the post state is the real one.
+    const runAndSettle = async (run) => {
+      let navStarted = false;
+      const onRequest = (r) => {
+        if (r.isNavigationRequest() && r.frame() === page.mainFrame()) navStarted = true;
+      };
+      const domReady = page.waitForEvent('domcontentloaded', { timeout: 5_000 }).catch(() => undefined);
+      page.on('request', onRequest);
+      try {
+        await run();
+        for (let i = 0; i < 10 && !navStarted; i++) await new Promise((r) => setTimeout(r, 20));
+        if (navStarted) await domReady;
+      } finally {
+        page.off('request', onRequest);
       }
-      const navPromise = page.waitForLoadState('domcontentloaded', { timeout: 5_000 }).catch(() => undefined);
-      await runClick();
-      await navPromise;
     };
 
+    // Gate on what would really be activated, whatever the client called it.
+    const gate = async (probe) =>
+      assertActivationAllowed(await page.evaluate(collectActivationLabels, probe), {
+        params,
+        allowCommitActions,
+        bundleId: pre.bundleId,
+      });
+    const pressEnter = async () => {
+      await gate({ key: 'Enter' });
+      await runAndSettle(() => page.keyboard.press('Enter'));
+    };
+    if (['click', 'double_click', 'right_click'].includes(params.action) && (target || coord)) {
+      await gate({ targetId: target?.id ?? null, point: target ? null : coord ?? null });
+    }
+    if (params.action === 'drag' && toCoord) await gate({ point: toCoord });
+
     switch (params.action) {
+      case 'open_url':
+        await navigatePage(page, params.url ?? params.text);
+        break;
       case 'click':
-        if (locator) await clickWithOptionalNav(() => locator.click({ timeout: 5_000 }));
-        else if (coord) await page.mouse.click(coord[0], coord[1]);
+        if (locator) await runAndSettle(() => locator.click({ timeout: 5_000 }));
+        else if (coord) await runAndSettle(() => page.mouse.click(coord[0], coord[1]));
         else throw new MipProtocolError(MIP_ERRORS.INVALID_PARAMS, 'click requires targetId, targetLabel, or coordinate.');
         break;
       case 'double_click':
-        if (locator) await clickWithOptionalNav(() => locator.dblclick({ timeout: 5_000 }));
+        if (locator) await runAndSettle(() => locator.dblclick({ timeout: 5_000 }));
         else if (coord) await page.mouse.dblclick(coord[0], coord[1]);
         else throw new MipProtocolError(MIP_ERRORS.INVALID_PARAMS, 'double_click requires target or coordinate.');
         break;
@@ -808,9 +856,15 @@ const driver = {
         else if (coord) await page.mouse.click(coord[0], coord[1], { button: 'right' });
         else throw new MipProtocolError(MIP_ERRORS.INVALID_PARAMS, 'right_click requires target or coordinate.');
         break;
+      case 'set_value':
       case 'type': {
-        const text = String(params.text ?? '');
+        const text = String(params.text ?? params.value ?? '');
         if (!text) throw new MipProtocolError(MIP_ERRORS.INVALID_PARAMS, 'type requires non-empty text.');
+        const select = target ? await page.evaluate(chooseSelectOption, { targetId: target.id, text }) : null;
+        if (select?.isSelect) {
+          assertSelectChosen(select, target.label);
+          break;
+        }
         if (locator) {
           await locator.fill(text, { timeout: 5_000 });
         } else {
@@ -819,14 +873,21 @@ const driver = {
             const afterFocus = await inspectInteractionSafety(page, { checkActive: true });
             assertSafeInteraction(afterFocus);
           }
-          await page.keyboard.type(text);
+          // keyboard.type would press Enter for a newline; insertText does not.
+          await page.keyboard.insertText(text);
         }
+        if (params.submitEnter) await pressEnter();
         break;
       }
       case 'key': {
-        const key = String(params.text ?? '');
+        const key = String(params.text ?? params.shortcut ?? '');
         if (!key) throw new MipProtocolError(MIP_ERRORS.INVALID_PARAMS, 'key requires text.');
-        await page.keyboard.press(key);
+        if (/^(numpad)?enter$/i.test(key)) await pressEnter();
+        else {
+          if (/enter$/i.test(key)) await gate({ key: 'Enter' });
+          if (/^(space| )$/i.test(key)) await gate({ key: 'Space' });
+          await page.keyboard.press(key);
+        }
         break;
       }
       case 'scroll':

@@ -17,6 +17,7 @@
  */
 import { spawn } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
@@ -242,7 +243,18 @@ async function runHostSubprocess(hostPath, hostArgs) {
 }
 
 if (sub === 'host-web') {
-  await runHostSubprocess(join(pkgRoot, 'hosts', 'playwright-web', 'host.mjs'), argv.slice(1));
+  // Playwright is optional. Without it, a plain `npx` install still works through the CDP host.
+  const hostRequire = createRequire(join(pkgRoot, 'hosts', 'playwright-web', 'host.mjs'));
+  const hasPlaywright = ['playwright-core', 'playwright'].some((name) => {
+    try {
+      hostRequire.resolve(name);
+      return true;
+    } catch {
+      return false;
+    }
+  });
+  if (!hasPlaywright) process.stderr.write('Playwright is not installed; using the built-in CDP host instead.\n');
+  await runHostSubprocess(join(pkgRoot, 'hosts', hasPlaywright ? 'playwright-web' : 'cdp-web', 'host.mjs'), argv.slice(1));
 }
 
 if (sub === 'host-cdp') {

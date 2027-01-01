@@ -13,7 +13,7 @@ import unicodedata
 import urllib.parse
 from typing import Any, BinaryIO, Mapping, Protocol
 
-MIP_SDK_VERSION = "0.1.2"
+MIP_SDK_VERSION = "0.1.5"
 MIP_PROTOCOL_VERSION = "0.1"
 MIP_SCHEMA_URI = "https://modelinputprotocol.org/schema/v0.1.json"
 
@@ -106,22 +106,35 @@ MCP_TOOLS: tuple[dict[str, Any], ...] = (
     {
         "name": "mip_act",
         "description": (
-            "Model Input Protocol (MIP v0.1) fail-closed pointer/keyboard action with app fences, "
+            "Model Input Protocol (MIP v0.1) fail-closed pointer/keyboard/navigation action "
+            "(or several at once via \"steps\") with app fences, "
             "terminal protection, secure-field blocking, stale-snapshot checks, and commit-boundary gates."
         ),
         "inputSchema": {
             "type": "object",
-            "required": ["action"],
             "properties": {
                 "action": {
                     "type": "string",
-                    "enum": ["click", "double_click", "right_click", "type", "key", "scroll", "drag", "focus"],
+                    "enum": [
+                        "click", "double_click", "right_click", "type", "key", "scroll", "drag", "focus",
+                        "open_url", "open_app", "set_value", "menu_click",
+                    ],
                 },
                 "targetId": {"type": "number"},
                 "targetLabel": {"type": "string"},
                 "coordinate": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2},
                 "toCoordinate": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2},
                 "text": {"type": "string"},
+                "value": {"type": "string"},
+                "submitEnter": {"type": "boolean"},
+                "shortcut": {"type": "string"},
+                "url": {"type": "string"},
+                "app": {"type": "string"},
+                "bundleId": {"type": "string"},
+                "windowSlot": {"type": "string", "enum": ["hero", "left", "right"]},
+                "steps": {"type": "array", "items": {"type": "object"}},
+                "stopOnError": {"type": "boolean"},
+                "verify": {"type": "object"},
                 "deltaX": {"type": "number"},
                 "deltaY": {"type": "number"},
                 "preferSemantic": {"type": "boolean"},
@@ -165,7 +178,11 @@ MCP_TOOLS: tuple[dict[str, Any], ...] = (
                 "expectedStateHash": {"type": "string"},
                 "changedFromHash": {"type": "string"},
                 "containsText": {"type": "string"},
+                "containsTextInsensitive": {"type": "string"},
                 "absentText": {"type": "string"},
+                "hasControl": {"type": "string"},
+                "absentControl": {"type": "string"},
+                "mediaPlaying": {"type": "boolean"},
                 "bundleId": {"type": "string"},
                 "displayId": {"type": "number"},
             },
@@ -469,6 +486,19 @@ class MipClient:
         if display_id is not None:
             payload["displayId"] = display_id
         return self.request("mip/act", payload)
+
+    def batch(
+        self,
+        steps: list[dict[str, Any]],
+        *,
+        stop_on_error: bool = True,
+        verify: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """Run 1 to 20 `mip/act` steps (wire-format keys) in order, with an optional final verify."""
+        payload: dict[str, Any] = {"steps": steps, "stopOnError": stop_on_error}
+        if verify is not None:
+            payload["verify"] = verify
+        return self.request("mip/batch", payload)
 
     def get_fence(self) -> dict[str, Any]:
         return self.request("mip/fence/get")
@@ -1041,7 +1071,7 @@ def start_mip_mcp_bridge(
                 if name == "mip_observe":
                     data = mip_client.request("mip/observe", args)
                 elif name == "mip_act":
-                    data = mip_client.request("mip/act", args)
+                    data = mip_client.request("mip/batch" if isinstance(args.get("steps"), list) else "mip/act", args)
                 elif name == "mip_fence":
                     if args.get("op") == "set":
                         patch = {k: v for k, v in args.items() if k != "op"}

@@ -17,9 +17,9 @@ inputs:
     required: false
     default: 'false'
   sdk-version:
-    description: 'Pinned version of the modelinputprotocol npm package to execute (e.g. "0.1.4")'
+    description: 'Pinned version of the modelinputprotocol npm package to execute (e.g. "0.1.5")'
     required: false
-    default: '0.1.4'
+    default: '0.1.5'
 
 outputs:
   conformant:

@@ -90,6 +90,9 @@ export class MipClient {
     act(params) {
         return this.request('mip/act', params);
     }
+    batch(params) {
+        return this.request('mip/batch', params);
+    }
     getFence() {
         return this.request('mip/fence/get');
     }

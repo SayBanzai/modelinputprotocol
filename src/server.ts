@@ -14,6 +14,9 @@ import {
   SECURE_FIELD_RE,
   type MipActionKind,
   type MipActParams,
+  type MipActResult,
+  type MipBatchParams,
+  type MipBatchResult,
   type MipFencePatch,
   type MipFencePolicy,
   type MipHostDriver,
@@ -32,6 +35,7 @@ import {
 
 const VALID_ISOLATION_MODES = new Set<MipIsolationMode>(['background', 'virtual-display', 'shared']);
 const VALID_OBSERVE_MODES = new Set<'ax' | 'hybrid' | 'region'>(['ax', 'hybrid', 'region']);
+const VALID_WINDOW_SLOTS = new Set(['hero', 'left', 'right']);
 
 const VALID_ACTIONS = new Set<MipActionKind>([
   'click',
@@ -42,6 +46,10 @@ const VALID_ACTIONS = new Set<MipActionKind>([
   'scroll',
   'drag',
   'focus',
+  'open_url',
+  'open_app',
+  'set_value',
+  'menu_click',
 ]);
 
 const COORDINATE_HIT_RADIUS_PX = 12;
@@ -230,7 +238,8 @@ function parseSliceLineQuotedLabel(line: string): string {
 
 function inspectTargetLines(obs: MipObserveResult | null, req: MipActParams): readonly string[] {
   if (!obs || typeof obs.slice !== 'string' || !obs.slice) return [];
-  const lines = obs.slice.split('\n');
+  // Hosts cap the slice, so look through everything they saw when they provide it.
+  const lines = (obs.fullText ?? obs.slice).split('\n');
   const matched = new Set<string>();
 
   if (typeof req.targetId === 'number' && Number.isInteger(req.targetId) && req.targetId >= 0) {
@@ -330,6 +339,20 @@ export function createMipServer(options: MipServerOptions): Promise<number> {
         `MIP fence blocked action on "${bundleId}": outside allowedApps [${fence.allowedApps.join(', ')}].`,
         { bundleId, rule: 'allowedApps', allowedApps: fence.allowedApps },
       );
+    }
+  };
+
+  /** Web hosts name pages `web.<hostname>`: a site fence has to hold for the page being opened too. */
+  const checkUrlFence = (rawUrl: string): void => {
+    let hostname = '';
+    try {
+      hostname = new URL(rawUrl).hostname;
+    } catch {
+      return;
+    }
+    const site = `web.${hostname}`;
+    if (fence.deniedApps.includes(normBundle(site)) || fence.allowedApps.some((app) => app.startsWith('web.'))) {
+      checkAppFence(site);
     }
   };
 
@@ -639,13 +662,15 @@ export function createMipServer(options: MipServerOptions): Promise<number> {
         if (req.maxItems !== undefined && (typeof req.maxItems !== 'number' || !Number.isInteger(req.maxItems) || req.maxItems < 1)) {
           throw new MipProtocolError(MIP_ERRORS.INVALID_PARAMS, `Invalid maxItems "${String(req.maxItems)}".`);
         }
+        if (typeof req.focusTarget === 'string') checkUrlFence(req.focusTarget);
         const effectiveDisplay = req.displayId ?? activeDisplayId ?? undefined;
         const obs = await driver.observe({
           ...req,
           ...(effectiveDisplay !== undefined ? { displayId: effectiveDisplay } : {}),
         });
         lastObservation = obs;
-        return obs;
+        const { fullText: _hostOnly, ...wire } = obs;
+        return wire;
       }
 
       case 'mip/act': {
@@ -664,6 +689,33 @@ export function createMipServer(options: MipServerOptions): Promise<number> {
         }
         if (req.displayId !== undefined && (typeof req.displayId !== 'number' || !Number.isInteger(req.displayId) || req.displayId < 0)) {
           throw new MipProtocolError(MIP_ERRORS.INVALID_PARAMS, `Invalid displayId "${String(req.displayId)}".`);
+        }
+        if (req.windowSlot !== undefined && (typeof req.windowSlot !== 'string' || !VALID_WINDOW_SLOTS.has(req.windowSlot))) {
+          throw new MipProtocolError(MIP_ERRORS.INVALID_PARAMS, `Invalid windowSlot "${String(req.windowSlot)}".`);
+        }
+        if (req.action === 'open_url') {
+          const rawUrl = String(req.url ?? req.text ?? '').trim();
+          let parsedUrl: URL;
+          try {
+            parsedUrl = new URL(rawUrl);
+          } catch {
+            throw new MipProtocolError(MIP_ERRORS.INVALID_PARAMS, 'open_url requires a valid HTTP/HTTPS url.');
+          }
+          if (!/^https?:$/i.test(parsedUrl.protocol) || parsedUrl.username || parsedUrl.password) {
+            throw new MipProtocolError(
+              MIP_ERRORS.FENCE_BLOCKED,
+              `MIP fence blocked unsafe URL "${rawUrl}". Only standard HTTP/HTTPS URLs without credentials are allowed.`,
+              { url: rawUrl, rule: 'urlSafety' },
+            );
+          }
+          checkUrlFence(rawUrl);
+        }
+        if (req.action === 'open_app') {
+          const appTarget = String(req.bundleId ?? req.app ?? req.text ?? '').trim();
+          if (!appTarget) {
+            throw new MipProtocolError(MIP_ERRORS.INVALID_PARAMS, 'open_app requires "app" or "bundleId".');
+          }
+          if (req.bundleId) checkAppFence(req.bundleId);
         }
 
         const effectiveIsolation: MipIsolationMode = req.isolation ?? fence.isolationMode ?? 'background';
@@ -825,6 +877,7 @@ export function createMipServer(options: MipServerOptions): Promise<number> {
             ...current,
             stateHash: result.postStateHash,
             slice: result.postSlice || current.slice,
+            fullText: undefined,
           };
         }
         return result;
@@ -836,6 +889,8 @@ export function createMipServer(options: MipServerOptions): Promise<number> {
         const effectiveDisplay = req.displayId ?? activeDisplayId ?? undefined;
         const obs = await driver.observe(effectiveDisplay !== undefined ? { displayId: effectiveDisplay } : {});
         lastObservation = obs;
+        // Verify against everything the host saw; the slice is capped and would give wrong answers.
+        const seen = obs.fullText ?? obs.slice;
         const failures: string[] = [];
 
         if (req.bundleId && normBundle(obs.bundleId) !== normBundle(req.bundleId)) {
@@ -847,11 +902,43 @@ export function createMipServer(options: MipServerOptions): Promise<number> {
         if (req.changedFromHash && obs.stateHash === req.changedFromHash) {
           failures.push(`State hash did not advance from "${req.changedFromHash}".`);
         }
-        if (req.containsText && !obs.slice.includes(req.containsText)) {
+        if (req.containsText && !seen.includes(req.containsText)) {
           failures.push(`Observed UI slice does not contain "${req.containsText}".`);
         }
-        if (req.absentText && obs.slice.includes(req.absentText)) {
+        if (req.containsTextInsensitive && !seen.toLowerCase().includes(req.containsTextInsensitive.toLowerCase())) {
+          failures.push(`Observed UI slice does not contain "${req.containsTextInsensitive}" (case-insensitive).`);
+        }
+        if (req.absentText && seen.includes(req.absentText)) {
           failures.push(`Observed UI slice still contains forbidden text "${req.absentText}".`);
+        }
+        if (req.hasControl || req.absentControl || req.mediaPlaying !== undefined) {
+          const labels = seen
+            .split('\n')
+            .filter((line) => obs.fullText === undefined || /^\[\d+\]/.test(line))
+            .map((line) => parseSliceLineQuotedLabel(line.trim()))
+            .filter(Boolean);
+          if (req.hasControl) {
+            const want = normalizeSafetyText(req.hasControl);
+            if (!labels.some((l) => normalizeSafetyText(l) === want || normalizeSafetyText(l).includes(want))) {
+              failures.push(`Observed UI slice has no control matching "${req.hasControl}".`);
+            }
+          }
+          if (req.absentControl) {
+            const forbid = normalizeSafetyText(req.absentControl);
+            if (labels.some((l) => normalizeSafetyText(l) === forbid)) {
+              failures.push(`Observed UI slice still has control "${req.absentControl}".`);
+            }
+          }
+          if (req.mediaPlaying !== undefined) {
+            const hasPause = labels.some((l) =>
+              /^Pause(?:\s*\(k\)|\s+keyboard\s+shortcut\s+k|\s+video)?$/i.test(l.trim()),
+            );
+            if (req.mediaPlaying && !hasPause) {
+              failures.push('Media playback is not active (no active "Pause" transport control found).');
+            } else if (!req.mediaPlaying && hasPause) {
+              failures.push('Media playback is still active ("Pause" transport control is active).');
+            }
+          }
         }
 
         const out: MipVerifyResult = {
@@ -859,6 +946,68 @@ export function createMipServer(options: MipServerOptions): Promise<number> {
           bundleId: obs.bundleId,
           stateHash: obs.stateHash,
           failures,
+          elapsedMs: Math.max(0.1, Math.round((performance.now() - started) * 10) / 10),
+        };
+        return out;
+      }
+
+      case 'mip/batch': {
+        const started = performance.now();
+        const req = params as unknown as MipBatchParams;
+        if (!req || !Array.isArray(req.steps) || req.steps.length === 0 || req.steps.length > 20) {
+          throw new MipProtocolError(
+            MIP_ERRORS.INVALID_PARAMS,
+            'mip/batch requires "steps" as a non-empty array of 1..20 MIP action objects.',
+          );
+        }
+        const stopOnError = req.stopOnError !== false;
+        const results: MipActResult[] = [];
+        let lastHash: string | null = lastObservation?.stateHash ?? null;
+        let allStepsOk = true;
+
+        for (const step of req.steps) {
+          try {
+            const res = (await handleMethod('mip/act', step as unknown as Record<string, unknown>)) as MipActResult;
+            results.push(res);
+            if (res.postStateHash) lastHash = res.postStateHash;
+            if (!res.ok) {
+              allStepsOk = false;
+              if (stopOnError) break;
+            }
+          } catch (err) {
+            allStepsOk = false;
+            if (stopOnError) throw err;
+            results.push({
+              ok: false,
+              blockedReason: err instanceof Error ? err.message : String(err),
+              bundleId: lastObservation?.bundleId ?? '',
+              delivery: 'blocked',
+              retried: false,
+              preStateHash: lastHash,
+              postStateHash: lastHash,
+              stateChanged: false,
+              diffSummary: '',
+              postSlice: lastObservation?.slice ?? '',
+              elapsedMs: 0,
+            });
+          }
+        }
+
+        let verifyResult: MipVerifyResult | undefined;
+        if (req.verify && (allStepsOk || !stopOnError)) {
+          verifyResult = (await handleMethod(
+            'mip/verify',
+            req.verify as unknown as Record<string, unknown>,
+          )) as MipVerifyResult;
+        }
+
+        const out: MipBatchResult = {
+          ok: allStepsOk && (!verifyResult || verifyResult.passed),
+          completed: results.filter((r) => r.ok).length,
+          total: req.steps.length,
+          results,
+          ...(verifyResult ? { verify: verifyResult } : {}),
+          lastStateHash: verifyResult?.stateHash ?? lastHash,
           elapsedMs: Math.max(0.1, Math.round((performance.now() - started) * 10) / 10),
         };
         return out;

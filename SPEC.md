@@ -29,14 +29,15 @@ Servers MUST accept both frames on input, reject frames exceeding 8 MiB (`8,388,
 
 ## 3. Methods
 
-All 11 MIP v0.1 methods and their parameter/result shapes are formally defined in [`schema/v0.1.json`](./schema/v0.1.json).
+All 12 MIP v0.1 methods and their parameter/result shapes are formally defined in [`schema/v0.1.json`](./schema/v0.1.json).
 
 | Method | Direction | Params (`$defs`) | Result (`$defs`) | Description |
 | --- | --- | --- | --- | --- |
 | `mip/initialize` | Client -> Host | `InitializeRequest` | `InitializeResult` | Negotiate protocol version (`0.1`), `schemaUri`, host metadata, and capability flags (`axTree`, `nonFocusStealing`, `virtualDisplay`, `humanYield`, `fences`, `commitGates`, `receipts`, `stateHash`, `merkleDiff`). |
 | `mip/ping` | Client -> Host | `PingRequest` | `PingResult` | Liveness check returning `{ ok: true, timestamp, protocolVersion }`. |
 | `mip/observe` | Client -> Host | `ObserveRequest` | `ObserveResult` | Capture structured UI slice (`ax`, `hybrid`, or `region`), active app `bundleId`, `snapshotId`, `targetCount`, and `stateHash`. Defaults `displayId` to any active isolated display. |
-| `mip/act` | Client -> Host | `ActRequest` | `ActResult` | Perform a gated input action (`click`, `double_click`, `right_click`, `type`, `key`, `scroll`, `drag`, `focus`) with optional `isolation`, `expectedStateHash`, `preferSemantic`, `noPointerFallback`, and `commitApproved`. |
+| `mip/act` | Client -> Host | `ActRequest` | `ActResult` | Perform a gated input action (`click`, `double_click`, `right_click`, `type`, `key`, `scroll`, `drag`, `focus`, and, since SDK 0.1.5, `open_url`, `open_app`, `set_value`, `menu_click`; a host answers `-32006` for any it does not support) with optional `isolation`, `expectedStateHash`, `preferSemantic`, `noPointerFallback`, and `commitApproved`. |
+| `mip/batch` | Client -> Host | `BatchRequest` | `BatchResult` | Run 1 to 20 `steps` in order, each evaluated exactly like a separate `mip/act`. Stops at the first error unless `stopOnError` is `false`. Optional `verify` runs at the end. Added in SDK 0.1.5; older hosts answer `-32601`. |
 | `mip/fence/get` | Client -> Host | `{}` | `FencePolicy` | Read active fail-closed `FencePolicy` (`deniedApps`, `allowedApps`, `denyTerminals`, `denySecureFields`, `requireCommitApproval`, `isolationMode`, `yieldOnHumanInput`). |
 | `mip/fence/set` | Client -> Host | `FencePatch` | `FencePolicy` | Narrow or configure `FencePolicy`. Hosts MUST refuse stripping baseline/host `deniedApps` or weakening mandatory rails (`denyTerminals`, `denySecureFields`, `requireCommitApproval`, `yieldOnHumanInput`) with `-32001`. |
 | `mip/verify` | Client -> Host | `VerifyRequest` | `VerifyResult` | Deterministically verify current UI state against `expectedStateHash`, `changedFromHash`, `containsText`, `absentText`, or `bundleId`. |
@@ -55,6 +56,10 @@ Before executing any OS or browser input event, a conformant host evaluates guar
 5. **Stale snapshot check (`-32004`):** If `expectedStateHash` is supplied and differs from live `stateHash`, reject with `MIP_STALE_SNAPSHOT`.
 6. **Secure-field fence (`-32003`):** If `denySecureFields` is enabled and the target label or observed element descriptor matches secure/password/OTP/secret indicators (after Unicode normalization and zero-width stripping), reject with `MIP_SECURE_FIELD_BLOCKED`.
 7. **Commit-boundary gate (`-32002`):** If `requireCommitApproval` is enabled and the target matches commit-boundary indicators without `commitApproved: true` AND host opt-in, reject with `MIP_COMMIT_APPROVAL_REQUIRED`.
+
+Guards 6 and 7 apply to the element that would really be activated, not only to the label the client sent: a partial label, a control left out of a capped slice, a coordinate, or `Enter` in a form MUST NOT bypass them.
+
+`open_url` accepts only `http:` and `https:` URLs without credentials. When `allowedApps` lists sites (`web.<hostname>`), the destination must be one of them.
 
 ## 4. Standard Error Codes
 

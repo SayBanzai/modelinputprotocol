@@ -10,13 +10,15 @@
 - **Conformant Registry:** [`REGISTRY.json`](./REGISTRY.json) — Host #1: **Banzai** (macOS native), Host #2: **MIP Playwright Web Host** (macOS / Linux / Windows), Host #3: **MIP CDP Web Host** (zero-dependency CDP, macOS / Linux / Windows)
 - **Official MCP Registry:** `org.modelinputprotocol/mip` ([`server.json`](./server.json))
 - **Examples & Client Configs:** [`examples/`](./examples/) (Claude Code, Cursor, Codex, runnable TypeScript & Python agents)
-- **Python SDK (`0.1.2`):** `pip install modelinputprotocol` (zero external dependencies, full CLI + 8-tool MCP bridge parity)
+- **Python SDK (`0.1.5`):** `pip install modelinputprotocol` (zero external dependencies, full CLI + 8-tool MCP bridge parity)
 - **Commercial & Certification:** `https://modelinputprotocol.com`
 - **License:** Apache-2.0 ([`LICENSE`](./LICENSE)) | **Trademark:** [`TRADEMARK.md`](./TRADEMARK.md)
 
 ## Quickstart: Cross-Platform Playwright Web Host (Host #2)
 
 Run a live MIP v0.1 browser host on macOS, Linux, or Windows with zero Banzai dependency:
+
+> Needs Chrome, Chromium, Edge or Brave. Playwright is optional: without it, `host-web` runs the built-in CDP host (Host #3).
 
 ```bash
 # Certify Host #2 (10/10 Core + 3/3 Human-Agent Coexistence)
@@ -53,7 +55,7 @@ npx modelinputprotocol schema
 npx modelinputprotocol registry
 ```
 
-## Python SDK (`modelinputprotocol` 0.1.2 — Zero Dependencies)
+## Python SDK (`modelinputprotocol` 0.1.5 — Zero Dependencies)
 
 ```bash
 pip install modelinputprotocol
@@ -77,7 +79,8 @@ mip-py registry
 | `mip/initialize` | *(automatic)* | Negotiate protocol version `0.1`, `schemaUri`, host info, and capabilities |
 | `mip/ping` | *(liveness)* | Host liveness check (`ok`, `timestamp`, `protocolVersion`) |
 | `mip/observe` | `mip_observe` | Structured accessibility slice, active `bundleId`, `targetCount`, and `stateHash` |
-| `mip/act` | `mip_act` | Fail-closed gated input action (`click`, `type`, `key`, `scroll`, `drag`, `focus`, …) |
+| `mip/act` | `mip_act` | Fail-closed gated input action (`click`, `type`, `key`, `scroll`, `drag`, `focus`, `open_url`, …) |
+| `mip/batch` | `mip_act` (with `steps`) | Up to 20 actions in one call, each checked by every fence and gate, with an optional final verify |
 | `mip/fence/get`, `mip/fence/set` | `mip_fence` | Read or narrow `FencePolicy` (cannot weaken mandatory safety rails) |
 | `mip/verify` | `mip_verify` | Deterministic post-condition assertions (`expectedStateHash`, `containsText`, `absentText`, …) |
 | `mip/receipt` | `mip_receipt` | Retrieve audit and ROI receipt ledger anchored to `schemaUri` |
